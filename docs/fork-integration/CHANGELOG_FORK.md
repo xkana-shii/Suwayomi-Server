@@ -1,3 +1,11 @@
+# Fork changelog — second upstream sync (November–December 2026)
+
+- Merged upstream `4081b05f` (Server) and `fa1a4900` (WebUI); see `UPSTREAM_INTEGRATION_REPORT.md`.
+- Gained: SyncYomi library-removal/history/dropped-chapter reporting, OPDS unification, token file URLs, cover
+  handling fixes, WebView/CEF improvements, user settings backup flag and `Notifications` API in the WebUI.
+- Removed with upstream: REST API endpoints.
+- Kept from the fork: MangaBaka tracker, name-based duplicate detection, visibility-aware OPDS unread counts.
+
 # Fork changelog — upstream integration (October 2026)
 
 ## Upstream features gained

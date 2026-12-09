@@ -4,6 +4,10 @@
 
 | Component | Branch / commit | Version | Upstream base |
 |---|---|---|---|
+| Suwayomi-Server (current) | `main` `293107cc` | `r2633` | `4081b05f` |
+| Suwayomi-WebUI (current) | `master` `712e3e6b` | `r3705` | `fa1a4900` |
+| Suwayomi-Launcher (current) | unchanged | `1.0.14` | `12d5a05` |
+| *October 2026 baseline* | | | |
 | Suwayomi-Server | `integration/upstream-20261023` (`9c62fd07` + docs) | `v2.4.2539` → revision `r2539`+ | `6b481e8b` |
 | Suwayomi-WebUI | `integration/upstream-20261023` `df11a44d` | revision `r3639` | `c3465cb4` |
 | Suwayomi-Launcher | `integration/upstream-20261023` `b7c7fa7` | `1.0.14` (CI bumps on push) | `12d5a05` |

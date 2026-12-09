@@ -64,6 +64,15 @@ You can use Mihon (Tachiyomi) to access your Suwayomi-Server. For more info look
 - Automated WebUI updates (supports the default WebUI and VUI)
 - OPDS and OPDS-PSE support (endpoint: `/api/opds/v1.2`)
 
+# Fork additions
+
+This fork tracks upstream Suwayomi (currently merged up to upstream `4081b05f`) and adds: nested, smart and hidden
+categories with per-category update intervals, smart scanlator merge with priorities and ranges, chapter blacklists,
+coloured bookmarks and filters, unified tracker editing with a preferred tracker and metadata autofill, a MangaBaka
+tracker, manual metadata editing, visibility-aware counts and downloads, and Komikku-compatible backup fields.
+Details: [docs/fork-integration](docs/fork-integration/FORK_FEATURE_INVENTORY.md), latest sync:
+[UPSTREAM_INTEGRATION_REPORT.md](docs/fork-integration/UPSTREAM_INTEGRATION_REPORT.md).
+
 # Suwayomi Client Projects
 **You need a client/user interface app as a front-end for Suwayomi-Server, if you [Directly Download Suwayomi-Server](https://github.com/Suwayomi/Suwayomi-Server/releases/latest) you'll get a bundled version of [Suwayomi-WebUI](https://github.com/Suwayomi/Suwayomi-WebUI) with it.**
 
