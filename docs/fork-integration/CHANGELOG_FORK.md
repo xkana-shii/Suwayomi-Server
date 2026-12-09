@@ -5,6 +5,7 @@
   handling fixes, WebView/CEF improvements, user settings backup flag and `Notifications` API in the WebUI.
 - Removed with upstream: REST API endpoints.
 - Kept from the fork: MangaBaka tracker, name-based duplicate detection, visibility-aware OPDS unread counts.
+- New: manual metadata overrides are included in backups with Komikku's custom fields and restored from them.
 
 # Fork changelog — upstream integration (October 2026)
 

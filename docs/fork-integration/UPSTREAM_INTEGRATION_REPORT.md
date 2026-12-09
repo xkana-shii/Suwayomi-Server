@@ -108,6 +108,6 @@ Known issue found: the shaded jar (`server/build/Suwayomi-Server-*.jar`) contain
 `shadowJar` uses `DuplicatesStrategy.INCLUDE` as upstream does; verify the packaged Windows bundle before releasing.
 
 ## Limitations
-- Manual metadata overrides (custom title, author, artist, description, genres, status, cover) are not yet written to
-  backups although `BackupManga` declares the Komikku fields (602, 603, 800–805). Not part of this sync.
+- Manual metadata overrides are now in backups (Komikku fields 602, 603, 800–805), added after this sync; see S6 in
+  `FORK_FEATURE_INVENTORY.md`. Uploaded cover images are not backed up.
 - Other Komikku fork features beyond the eight ported ones are not implemented.

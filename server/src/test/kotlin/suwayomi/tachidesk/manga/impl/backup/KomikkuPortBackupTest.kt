@@ -17,7 +17,9 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.TestInstance
+import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.manga.impl.Category
+import suwayomi.tachidesk.manga.impl.Manga
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupCategoryHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupMangaHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
@@ -200,5 +202,104 @@ class KomikkuPortBackupTest : ApplicationTest() {
         assertTrue(restoredJoseiReading.hidden, "hidden state is restored")
         assertEquals(7, restoredJoseiReading.updateInterval)
         assertFalse(readings.single { it.id != restoredJoseiReading.id }.hidden)
+    }
+
+    private fun mangaRow(url: String) = transaction { MangaTable.selectAll().where { MangaTable.url eq url }.single() }
+
+    private val customManga =
+        BackupManga(
+            source = 1,
+            url = "/custom-metadata",
+            title = "Source Title",
+            author = "Source Author",
+            genre = listOf("Source"),
+            status = 1,
+            thumbnailUrl = "https://example.org/source.jpg",
+            favorite = true,
+            customTitle = "My Title",
+            customAuthor = "My Author",
+            customArtist = "My Artist",
+            customDescription = "My Description",
+            customGenre = listOf("Action", "Drama"),
+            customStatus = 2,
+            customThumbnailUrl = "https://example.org/custom.jpg",
+        )
+
+    @Test
+    fun `Komikku's custom metadata restores as overrides and exports again`() {
+        restore(customManga)
+
+        val row = mangaRow("/custom-metadata")
+        assertEquals("My Title", row[MangaTable.title])
+        assertEquals("My Author", row[MangaTable.author])
+        assertEquals("My Artist", row[MangaTable.artist])
+        assertEquals("My Description", row[MangaTable.description])
+        assertEquals("Action, Drama", row[MangaTable.genre])
+        assertEquals(2, row[MangaTable.status])
+        assertEquals("https://example.org/custom.jpg", row[MangaTable.thumbnail_url])
+        val overrides = Manga.getSharedMetadataOverrides(row[MangaTable.id].value)
+        assertEquals("My Title", overrides[Manga.OVERRIDE_TITLE_KEY])
+        assertEquals(Manga.MODE_CUSTOM, overrides[Manga.METADATA_MODE_KEY])
+        assertEquals(Manga.MODE_EXTERNAL, overrides[Manga.COVER_MODE_KEY])
+
+        // exported even without client data: the overrides are manga data, like in Komikku
+        val exported = BackupMangaHandler.backup(1, flags.copy(includeClientData = false)).single()
+        assertEquals("My Title", exported.customTitle)
+        assertEquals("My Author", exported.customAuthor)
+        assertEquals("My Artist", exported.customArtist)
+        assertEquals("My Description", exported.customDescription)
+        assertEquals(listOf("Action", "Drama"), exported.customGenre)
+        assertEquals(2, exported.customStatus)
+        assertEquals("https://example.org/custom.jpg", exported.customThumbnailUrl)
+    }
+
+    @Test
+    fun `overrides set by another user are exported, manga without overrides export no custom fields`() {
+        restore(
+            customManga.copy(
+                customTitle = null,
+                customAuthor = null,
+                customArtist = null,
+                customDescription = null,
+                customGenre = null,
+                customStatus = 0,
+                customThumbnailUrl = null,
+            ),
+        )
+        val mangaId = mangaRow("/custom-metadata")[MangaTable.id].value
+        val plain = BackupMangaHandler.backup(1, flags).single()
+        assertEquals(null, plain.customTitle)
+        assertEquals(null, plain.customGenre)
+        assertEquals(0, plain.customStatus)
+        assertEquals(null, plain.customThumbnailUrl)
+
+        val otherUser =
+            transaction {
+                UserAccountTable
+                    .insertAndGetId {
+                        it[username] = "override-owner"
+                        it[password] = "password"
+                    }.value
+            }
+        try {
+            Manga.modifyMangasMetas(otherUser, mapOf(mangaId to mapOf(Manga.OVERRIDE_TITLE_KEY to "Shared Title")))
+            assertEquals("Shared Title", BackupMangaHandler.backup(1, flags).single().customTitle)
+        } finally {
+            transaction {
+                MangaMetaTable.deleteWhere { MangaMetaTable.user eq otherUser }
+                UserAccountTable.deleteWhere { UserAccountTable.id eq otherUser }
+            }
+        }
+    }
+
+    @Test
+    fun `restoring onto an existing manga keeps its title until the next refresh`() {
+        restore(customManga.copy(customTitle = null))
+        restore(customManga)
+
+        val row = mangaRow("/custom-metadata")
+        assertEquals("Source Title", row[MangaTable.title])
+        assertEquals("My Author", row[MangaTable.author])
+        assertEquals("My Title", Manga.getSharedMetadataOverrides(row[MangaTable.id].value)[Manga.OVERRIDE_TITLE_KEY])
     }
 }

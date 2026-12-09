@@ -35,6 +35,7 @@ import org.jetbrains.exposed.v1.jdbc.upsert
 import suwayomi.tachidesk.graphql.server.primitives.inIds
 import suwayomi.tachidesk.manga.impl.CategoryManga
 import suwayomi.tachidesk.manga.impl.Chapter.modifyChaptersMetas
+import suwayomi.tachidesk.manga.impl.Manga
 import suwayomi.tachidesk.manga.impl.Manga.clearThumbnail
 import suwayomi.tachidesk.manga.impl.Manga.modifyMangasMetas
 import suwayomi.tachidesk.manga.impl.backup.BackupFlags
@@ -141,6 +142,7 @@ object BackupMangaHandler {
     private data class Prefetched(
         val mangaRows: List<ResultRow>,
         val mangaMetaByMangaId: Map<Int, Map<String, String>>,
+        val metadataOverridesByMangaId: Map<Int, Map<String, String>>,
         val chaptersByMangaId: Map<Int, List<ResultRow>>,
         val chapterMetaByChapterId: Map<Int, Map<String, String>>,
         val categoriesByMangaId: Map<Int, List<Int>>,
@@ -211,6 +213,19 @@ object BackupMangaHandler {
                             } else {
                                 emptyMap()
                             }
+                    }
+
+                // fork: metadata overrides change the shared manga row, so they are exported whoever set them
+                val metadataOverridesByMangaId =
+                    if (mangaIds.isNotEmpty()) {
+                        MangaMetaTable
+                            .selectAll()
+                            .where { (MangaMetaTable.ref inIds mangaIds) and (MangaMetaTable.key inList Manga.SHARED_METADATA_KEYS) }
+                            .orderBy(MangaMetaTable.id to SortOrder.ASC)
+                            .groupBy { it[MangaMetaTable.ref].value }
+                            .mapValues { (_, rows) -> rows.associate { it[MangaMetaTable.key] to it[MangaMetaTable.value] } }
+                    } else {
+                        emptyMap()
                     }
 
                 val chapterRows: List<ResultRow>
@@ -291,6 +306,7 @@ object BackupMangaHandler {
                 Prefetched(
                     mangaRows = mangaRows,
                     mangaMetaByMangaId = mangaMetaByMangaId,
+                    metadataOverridesByMangaId = metadataOverridesByMangaId,
                     chaptersByMangaId = chaptersByMangaId,
                     chapterMetaByChapterId = chapterMetaByChapterId,
                     categoriesByMangaId = categoriesByMangaId,
@@ -356,6 +372,8 @@ object BackupMangaHandler {
                             null -> "global"
                         }
                 }
+
+            applyMetadataOverrides(backupManga, mangaRow, prefetched.metadataOverridesByMangaId[mangaId].orEmpty())
 
             if (flags.includeClientData) {
                 backupManga.meta = meta
@@ -577,7 +595,10 @@ object BackupMangaHandler {
                     clearThumbnail(mangaId)
                 }
 
-                if (!keepLocalManga) restoreScanlatorSettings(userId, mangaId, manga)
+                if (!keepLocalManga) {
+                    restoreScanlatorSettings(userId, mangaId, manga)
+                    restoreMetadataOverrides(userId, mangaId, manga, isNewManga = dbManga == null)
+                }
 
                 // fork: Mihon excluded scanlators and chapter filter flags are stored as WebUI meta
                 val mutableMeta = manga.meta.toMutableMap()
@@ -612,6 +633,72 @@ object BackupMangaHandler {
         ChapterVisibilityService.recompute(userId, listOf(mangaId))
 
         // TODO: insert/merge history
+    }
+
+    /** Komikku's custom manga fields, from the fork's shared metadata overrides */
+    private fun applyMetadataOverrides(
+        backupManga: BackupManga,
+        mangaRow: ResultRow,
+        overrides: Map<String, String>,
+    ) {
+        fun override(key: String) = overrides[key]?.takeIf { it.isNotBlank() }
+        backupManga.customTitle = override(Manga.OVERRIDE_TITLE_KEY)
+        backupManga.customAuthor = override(Manga.OVERRIDE_AUTHOR_KEY)
+        backupManga.customArtist = override(Manga.OVERRIDE_ARTIST_KEY)
+        backupManga.customDescription = override(Manga.OVERRIDE_DESCRIPTION_KEY)
+        if (overrides[Manga.METADATA_MODE_KEY] == Manga.MODE_CUSTOM) {
+            backupManga.customGenre = mangaRow[MangaTable.genre]?.split(", ")?.filter { it.isNotBlank() }.orEmpty()
+            backupManga.customStatus = mangaRow[MangaTable.status]
+        }
+        if (overrides[Manga.COVER_MODE_KEY] == Manga.MODE_EXTERNAL) {
+            backupManga.customThumbnailUrl = mangaRow[MangaTable.thumbnail_url]
+        }
+    }
+
+    /**
+     * Komikku's custom manga fields become the fork's shared metadata overrides. The title of a manga that already
+     * exists is only stored as override: the next refresh applies it, because it also renames the download directory.
+     */
+    private fun restoreMetadataOverrides(
+        userId: Int,
+        mangaId: Int,
+        manga: BackupManga,
+        isNewManga: Boolean,
+    ) {
+        val customTitle = manga.customTitle?.takeIf { it.isNotBlank() }
+        val customAuthor = manga.customAuthor?.takeIf { it.isNotBlank() }
+        val customArtist = manga.customArtist?.takeIf { it.isNotBlank() }
+        val customDescription = manga.customDescription?.takeIf { it.isNotBlank() }
+        val customGenre = manga.customGenre
+        val customStatus = manga.customStatus.takeIf { it != 0 }
+        val customThumbnailUrl = manga.customThumbnailUrl?.takeIf { it.isNotBlank() }
+
+        val metaUpdates = linkedMapOf<String, String>()
+        customTitle?.let { metaUpdates[Manga.OVERRIDE_TITLE_KEY] = it }
+        customAuthor?.let { metaUpdates[Manga.OVERRIDE_AUTHOR_KEY] = it }
+        customArtist?.let { metaUpdates[Manga.OVERRIDE_ARTIST_KEY] = it }
+        customDescription?.let { metaUpdates[Manga.OVERRIDE_DESCRIPTION_KEY] = it }
+        if (customGenre != null || customStatus != null) metaUpdates[Manga.METADATA_MODE_KEY] = Manga.MODE_CUSTOM
+        if (customThumbnailUrl != null) metaUpdates[Manga.COVER_MODE_KEY] = Manga.MODE_EXTERNAL
+        if (metaUpdates.isEmpty()) return
+
+        val currentThumbnailUrl =
+            MangaTable.select(MangaTable.thumbnail_url).where { MangaTable.id eq mangaId }.single()[MangaTable.thumbnail_url]
+        MangaTable.update({ MangaTable.id eq mangaId }) {
+            if (isNewManga && customTitle != null) it[title] = customTitle
+            customAuthor?.let { value -> it[author] = value }
+            customArtist?.let { value -> it[artist] = value }
+            customDescription?.let { value -> it[description] = value }
+            customGenre?.let { value -> it[genre] = value.joinToString(", ") }
+            customStatus?.let { value -> it[status] = value }
+            if (customThumbnailUrl != null && customThumbnailUrl != currentThumbnailUrl) {
+                it[thumbnail_url] = customThumbnailUrl
+                it[MangaTable.thumbnailUrlLastFetched] = Clock.System.now().epochSeconds
+            }
+        }
+        if (customThumbnailUrl != null && customThumbnailUrl != currentThumbnailUrl) clearThumbnail(mangaId)
+
+        modifyMangasMetas(userId, mapOf(mangaId to metaUpdates))
     }
 
     /**
