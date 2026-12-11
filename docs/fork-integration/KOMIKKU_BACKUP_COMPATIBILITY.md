@@ -71,7 +71,15 @@ Measured on 2026-12-11 on a developer machine with H2, run once each:
 Restore time grows linearly, at about 4 ms per manga. The Komikku-only data is written in one batched upsert per
 1,000 manga.
 
+## API and WebUI
+
+- GraphQL `keptBackupData` (read-only) lists the caller's kept extension stores, saved searches, source categories and
+  feeds, and counts the kept sync items and manga with Komikku-only fields. Covered by `KeptBackupDataGraphQLTest`.
+- WebUI: Settings → Backup has a "Kept from other apps" section, hidden while there is nothing to show.
+- Checked on a scratch server: a hand-made Komikku-style backup was restored and its data appeared in the query and the
+  WebUI section.
+
 ## Not done
 
-- WebUI/API for saved searches, source categories, feeds, extension stores and merged manga.
+- Editing or using the kept data (running a saved search, browsing a feed, installing from a kept repository, reading merged manga). The kept data can only be viewed.
 - Integration tests against a real SyncYomi server and a real Komikku install. The tests use a local fake server only.
