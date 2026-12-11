@@ -79,7 +79,24 @@ Restore time grows linearly, at about 4 ms per manga. The Komikku-only data is w
 - Checked on a scratch server: a hand-made Komikku-style backup was restored and its data appeared in the query and the
   WebUI section.
 
+## Check against an unmodified SyncYomi server
+
+On 2026-12-11, SyncYomi v1.9.1 was tested: the official Windows release, SHA-256 checked against the release checksums.
+It ran locally with a throwaway account and database, against a scratch Suwayomi built from this branch, using a
+hand-made Komikku-style backup.
+
+- The capabilities probe reports v2 with `parts`, `items`, `known-fields`, `tracker-unlinks` and `keeps-unstated-lists`.
+- The first sync (a full converge) succeeded. The server snapshot then held the kept extension repo, saved search,
+  source category and manga.
+- Later delta syncs succeeded. They upload only the three kept root lists, which the server leaves unchanged (`written: 0`).
+- A manga deleted by another device (`POST /deletions` with `at`) left Suwayomi's library on the next sync.
+- **Known limitation:** the one-time CONVERGE sync after M0063 deliberately gives every merged manga
+  `version + 1` and `lastModifiedAt = now`, so that the merged copy wins the next upload. SyncYomi lets an upload win
+  against a tombstone when its `version` or `lastModifiedAt` is newer. A deletion made on another device between that
+  first sync and the next one is therefore undone by Suwayomi's next upload. Later syncs (ADOPT) are not affected.
+
 ## Not done
 
 - Editing or using the kept data (running a saved search, browsing a feed, installing from a kept repository, reading merged manga). The kept data can only be viewed.
-- Integration tests against a real SyncYomi server and a real Komikku install. The tests use a local fake server only.
+- Tests against a real Komikku install.
+- An automated test against a real SyncYomi server. The check below was done by hand.
