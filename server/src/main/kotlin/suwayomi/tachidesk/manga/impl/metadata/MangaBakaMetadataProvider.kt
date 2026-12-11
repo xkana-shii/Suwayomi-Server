@@ -23,7 +23,7 @@ class MangaBakaMetadataProvider : MetadataProvider {
         author: String?,
     ): List<MetadataSearchResult> {
         val url =
-            "https://api.mangabaka.dev/v1/series/search"
+            "https://api.mangabaka.org/v1/series/search"
                 .toUri()
                 .buildUpon()
                 .appendQueryParameter("q", query)
@@ -77,7 +77,7 @@ class MangaBakaMetadataProvider : MetadataProvider {
     }
 
     private suspend fun fetchSeriesData(seriesId: Long): MangaBakaMetadataSeries {
-        val url = "https://api.mangabaka.dev/v1/series/$seriesId"
+        val url = "https://api.mangabaka.org/v1/series/$seriesId"
 
         val result: MangaBakaMetadataSeriesResponse =
             with(json) {
