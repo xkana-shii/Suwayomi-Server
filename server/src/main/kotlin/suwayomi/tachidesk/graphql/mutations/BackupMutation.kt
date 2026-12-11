@@ -9,7 +9,9 @@ import io.javalin.http.UploadedFile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withTimeout
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.graphql.directives.RequireAuth
@@ -30,6 +32,10 @@ import suwayomi.tachidesk.manga.impl.extension.ExtensionStoreService
 import suwayomi.tachidesk.manga.impl.extension.ExtensionsList
 import suwayomi.tachidesk.manga.model.dataclass.ExtensionInfo
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
+import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.manga.model.table.MangaUserTable
+import suwayomi.tachidesk.manga.model.table.SourceTable
+import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.server.JavalinSetup.future
 import suwayomi.tachidesk.server.user.ForbiddenException
 import suwayomi.tachidesk.server.user.UserPermission
@@ -136,81 +142,123 @@ class BackupMutation {
             val validationResult = ProtoBackupValidator.validate(userId, backupBytes.inputStream())
             val missingSources = validationResult.missingSourceIds
 
-            if (missingSources.isEmpty()) {
-                return@future InstallMissingExtensionsFromBackupPayload(
-                    clientMutationId = clientMutationId,
-                    requestedSources = emptyList(),
-                    unmatchedSources = emptyList(),
-                    installedExtensions = emptyList(),
-                    matchedExtensionPkgNames = emptyList(),
-                )
-            }
+            installExtensionsForSources(clientMutationId, missingSources)
+        }
+    }
 
-            ExtensionsList.fetchExtensions()
+    data class InstallMissingExtensionsFromLibraryInput(
+        val clientMutationId: String? = null,
+    )
 
-            val missingSourceIds = missingSources.map { it.id }.toSet()
+    /** the sources of the user's library entries that are not installed, e.g. after a sync brought them in */
+    @RequireAuth
+    fun installMissingExtensionsFromLibrary(
+        @GraphQLIgnore
+        userId: Int,
+        @GraphQLIgnore
+        permissions: List<UserPermission>,
+        input: InstallMissingExtensionsFromLibraryInput,
+    ): CompletableFuture<InstallMissingExtensionsFromBackupPayload> {
+        if (!permissions.hasPermission(UserPermission.INSTALL_EXTENSIONS)) {
+            throw ForbiddenException()
+        }
 
-            val onlineExtensions =
-                ExtensionStoreService.getAndRefresh().flatMap { store ->
-                    runCatching { ExtensionStoreService.getExtensions(store) }
-                        .onFailure { logger.warn(it) { "Failed to fetch extensions for store: ${store.indexUrl}" } }
-                        .getOrDefault(emptyList())
+        return future {
+            val missingSources =
+                transaction {
+                    val installed = SourceTable.select(SourceTable.id).map { it[SourceTable.id].value }.toSet()
+                    MangaTable
+                        .getWithUserData(userId)
+                        .select(MangaTable.sourceReference)
+                        .where { MangaUserTable.inLibrary eq true }
+                        .withDistinct()
+                        .map { it[MangaTable.sourceReference] }
+                        .filterNot { it in installed }
+                        .map { ProtoBackupValidator.MissingSource(it, it.toString()) }
                 }
 
-            val matchedExtensionsByPkgName =
-                onlineExtensions
-                    .asSequence()
-                    .filter { onlineExtension ->
-                        onlineExtension.sources.any { source -> source.id in missingSourceIds }
-                    }.groupBy { it.pkgName }
-                    .mapValues { (_, extensionsForPkg) ->
-                        extensionsForPkg.maxBy { it.versionCode }
-                    }
+            installExtensionsForSources(input.clientMutationId, missingSources)
+        }
+    }
 
-            val matchedExtensionPkgNames = matchedExtensionsByPkgName.keys.toList()
-
-            matchedExtensionPkgNames.forEach { pkgName ->
-                Extension.installExtension(pkgName)
-            }
-
-            val installedExtensions =
-                if (matchedExtensionPkgNames.isEmpty()) {
-                    emptyList()
-                } else {
-                    transaction {
-                        ExtensionTable
-                            .selectAll()
-                            .where { ExtensionTable.pkgName inList matchedExtensionPkgNames }
-                            .map { ExtensionType(it) }
-                    }
-                }
-
-            val matchedSourceIds =
-                matchedExtensionsByPkgName
-                    .values
-                    .flatMap(ExtensionInfo::sources)
-                    .map { it.id }
-                    .toSet()
-
-            val unmatchedSources =
-                missingSources
-                    .filterNot { it.id in matchedSourceIds }
-                    .map { InstallMissingExtensionsFromBackupSource(it.id, it.name) }
-
-            InstallMissingExtensionsFromBackupPayload(
+    private suspend fun installExtensionsForSources(
+        clientMutationId: String?,
+        missingSources: List<ProtoBackupValidator.MissingSource>,
+    ): InstallMissingExtensionsFromBackupPayload {
+        if (missingSources.isEmpty()) {
+            return InstallMissingExtensionsFromBackupPayload(
                 clientMutationId = clientMutationId,
-                requestedSources =
-                    missingSources.map {
-                        InstallMissingExtensionsFromBackupSource(
-                            it.id,
-                            it.name,
-                        )
-                    },
-                unmatchedSources = unmatchedSources,
-                installedExtensions = installedExtensions,
-                matchedExtensionPkgNames = matchedExtensionPkgNames,
+                requestedSources = emptyList(),
+                unmatchedSources = emptyList(),
+                installedExtensions = emptyList(),
+                matchedExtensionPkgNames = emptyList(),
             )
         }
+
+        ExtensionsList.fetchExtensions()
+
+        val missingSourceIds = missingSources.map { it.id }.toSet()
+
+        val onlineExtensions =
+            ExtensionStoreService.getAndRefresh().flatMap { store ->
+                runCatching { ExtensionStoreService.getExtensions(store) }
+                    .onFailure { logger.warn(it) { "Failed to fetch extensions for store: ${store.indexUrl}" } }
+                    .getOrDefault(emptyList())
+            }
+
+        val matchedExtensionsByPkgName =
+            onlineExtensions
+                .asSequence()
+                .filter { onlineExtension ->
+                    onlineExtension.sources.any { source -> source.id in missingSourceIds }
+                }.groupBy { it.pkgName }
+                .mapValues { (_, extensionsForPkg) ->
+                    extensionsForPkg.maxBy { it.versionCode }
+                }
+
+        val matchedExtensionPkgNames = matchedExtensionsByPkgName.keys.toList()
+
+        matchedExtensionPkgNames.forEach { pkgName ->
+            Extension.installExtension(pkgName)
+        }
+
+        val installedExtensions =
+            if (matchedExtensionPkgNames.isEmpty()) {
+                emptyList()
+            } else {
+                transaction {
+                    ExtensionTable
+                        .selectAll()
+                        .where { ExtensionTable.pkgName inList matchedExtensionPkgNames }
+                        .map { ExtensionType(it) }
+                }
+            }
+
+        val matchedSourceIds =
+            matchedExtensionsByPkgName
+                .values
+                .flatMap(ExtensionInfo::sources)
+                .map { it.id }
+                .toSet()
+
+        val unmatchedSources =
+            missingSources
+                .filterNot { it.id in matchedSourceIds }
+                .map { InstallMissingExtensionsFromBackupSource(it.id, it.name) }
+
+        return InstallMissingExtensionsFromBackupPayload(
+            clientMutationId = clientMutationId,
+            requestedSources =
+                missingSources.map {
+                    InstallMissingExtensionsFromBackupSource(
+                        it.id,
+                        it.name,
+                    )
+                },
+            unmatchedSources = unmatchedSources,
+            installedExtensions = installedExtensions,
+            matchedExtensionPkgNames = matchedExtensionPkgNames,
+        )
     }
 
     data class CreateBackupInput(
