@@ -157,6 +157,15 @@ object BackupCompatStore {
         }
     }
 
+    fun countManga(userId: Int): Int =
+        transaction {
+            BackupCompatTable
+                .selectAll()
+                .where { (BackupCompatTable.user eq userId) and (BackupCompatTable.kind eq KIND_MANGA) }
+                .count()
+                .toInt()
+        }
+
     fun getCategories(
         userId: Int,
         keys: Collection<String>,
