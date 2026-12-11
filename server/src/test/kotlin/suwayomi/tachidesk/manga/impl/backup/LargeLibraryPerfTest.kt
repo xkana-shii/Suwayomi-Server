@@ -13,7 +13,11 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import okio.Buffer
 import okio.buffer
 import okio.gzip
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.batchInsert
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -138,5 +142,62 @@ class LargeLibraryPerfTest : ApplicationTest() {
                 "PERF manga=$count chapters=${count * chaptersPerManga} payload=${bytes.size / 1024} KiB " +
                     "seed=$seedTime export=$exportTime restore=$restoreTime reExport=$reExportTime",
             )
+        }
+
+    @Test
+    fun `category counts of a large library`() =
+        runTest(timeout = kotlin.time.Duration.INFINITE) {
+            val count = mangaCount
+            assumeTrue(count != null, "set -PperfManga=<count> to run")
+            tearDown()
+            seed(count!!)
+
+            val categoryIds =
+                (1..15).map {
+                    suwayomi.tachidesk.manga.impl.Category
+                        .createCategory(1, "perf-$it")
+                }
+            transaction {
+                val mangaIds = MangaTable.select(MangaTable.id).map { it[MangaTable.id].value }
+                CategoryMangaTable.batchInsert(
+                    mangaIds.flatMapIndexed { i, m ->
+                        listOf(
+                            m to categoryIds[i % 15],
+                            m to categoryIds[(i + 7) % 15],
+                        )
+                    },
+                ) { (m, c) ->
+                    this[CategoryMangaTable.manga] = m
+                    this[CategoryMangaTable.category] = c
+                    this[CategoryMangaTable.user] = 1
+                }
+            }
+
+            val plain =
+                measureTimedValue {
+                    transaction {
+                        CategoryMangaTable
+                            .select(CategoryMangaTable.category, CategoryMangaTable.manga)
+                            .where { (CategoryMangaTable.category inList categoryIds) and (CategoryMangaTable.user eq 1) }
+                            .map { it[CategoryMangaTable.category].value to it[CategoryMangaTable.manga].value }
+                    }
+                }
+            println("PERF category-manga rows: ${plain.value.size} rows in ${plain.duration}")
+            val libraryIds =
+                measureTimedValue {
+                    transaction {
+                        MangaUserTable
+                            .select(MangaUserTable.manga)
+                            .where { (MangaUserTable.user eq 1) and (MangaUserTable.inLibrary eq true) }
+                            .mapTo(HashSet()) { it[MangaUserTable.manga].value }
+                    }
+                }
+            println("PERF library ids: ${libraryIds.value.size} in ${libraryIds.duration}")
+            val sizeTime =
+                measureTimedValue {
+                    suwayomi.tachidesk.manga.impl.Category
+                        .getCategorySize(1, categoryIds.first())
+                }
+            println("PERF getCategorySize: ${sizeTime.value} in ${sizeTime.duration}")
         }
 }

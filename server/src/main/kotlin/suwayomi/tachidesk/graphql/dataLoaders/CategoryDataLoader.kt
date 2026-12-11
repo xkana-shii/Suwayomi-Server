@@ -146,19 +146,21 @@ open class SubtreeMangaCountForCategoryDataLoader(
                         .flatten()
                         .filter { it != defaultCategoryId }
                         .toSet()
+                // two plain queries and an intersection: joining them made H2 pick a plan that took minutes
+                // on a library of tens of thousands of entries
                 val mangaByCategory =
                     transaction {
+                        val libraryMangaIds =
+                            MangaUserTable
+                                .select(MangaUserTable.manga)
+                                .where { (MangaUserTable.user eq userId) and (MangaUserTable.inLibrary eq true) }
+                                .mapTo(HashSet()) { it[MangaUserTable.manga].value }
                         CategoryMangaTable
-                            .innerJoin(
-                                MangaUserTable,
-                                onColumn = { CategoryMangaTable.manga },
-                                otherColumn = { MangaUserTable.manga },
-                                additionalConstraint = { MangaUserTable.user eq userId },
-                            ).select(CategoryMangaTable.category, CategoryMangaTable.manga)
-                            .where {
-                                (CategoryMangaTable.category inIds allCategoryIds) and (CategoryMangaTable.user eq userId) and
-                                    (MangaUserTable.inLibrary eq true)
-                            }.groupBy({ it[CategoryMangaTable.category].value }, { it[CategoryMangaTable.manga].value })
+                            .select(CategoryMangaTable.category, CategoryMangaTable.manga)
+                            .where { (CategoryMangaTable.category inIds allCategoryIds) and (CategoryMangaTable.user eq userId) }
+                            .map { it[CategoryMangaTable.category].value to it[CategoryMangaTable.manga].value }
+                            .filter { (_, manga) -> manga in libraryMangaIds }
+                            .groupBy({ it.first }, { it.second })
                     }
                 ids.map { id ->
                     if (id == defaultCategoryId) {
