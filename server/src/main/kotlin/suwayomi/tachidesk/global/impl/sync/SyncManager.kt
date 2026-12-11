@@ -35,6 +35,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.SyncRestoreMode
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupCategoryHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupMangaHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupSourceHandler
+import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupUserSettingsHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
@@ -309,7 +310,7 @@ object SyncManager {
                     includeHistory = userConfig.syncDataHistory.value(userId),
                     includeClientData = false,
                     includeServerSettings = false,
-                    includeUserSettings = false,
+                    includeUserSettings = userConfig.syncDataUserSettings.value(userId),
                 )
 
             setLastSyncState(userId, SyncState.CreatingBackup(startInstant))
@@ -335,7 +336,7 @@ object SyncManager {
                     BackupSourceHandler.backup(userId, backupMangas, backupFlags),
                     emptyMap(),
                     null,
-                    null,
+                    BackupUserSettingsHandler.backup(backupFlags, userId)?.withoutSyncConnection(),
                 ).withCompat(userId)
 
             val syncData =
@@ -463,7 +464,7 @@ object SyncManager {
             val restoreId =
                 ProtoBackupImport.restore(
                     userId = userId,
-                    backup = newSyncData,
+                    backup = newSyncData.copy(userSettings = newSyncData.userSettings?.withoutSyncConnection()),
                     flags = backupFlags,
                     syncMode = syncMode,
                 )

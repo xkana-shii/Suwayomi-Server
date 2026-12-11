@@ -346,6 +346,14 @@ class UserConfig {
         group = SettingGroup.MISC,
         defaultValue = false,
     )
+
+    /** fork: sync the user settings too; the SyncYomi connection settings themselves never travel */
+    val syncDataUserSettings: UserSetting<Boolean> = userSetting(
+        key = "syncDataUserSettings",
+        protoNumber = 1001,
+        group = SettingGroup.SYNCYOMI,
+        defaultValue = false,
+    )
 }
 
 val userConfig: UserConfig by lazy { UserConfig() }
