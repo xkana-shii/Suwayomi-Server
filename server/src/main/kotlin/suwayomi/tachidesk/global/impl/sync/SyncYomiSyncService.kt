@@ -243,7 +243,11 @@ object SyncYomiSyncService {
             val responseBody = response.use { it.body.string().take(ERROR_PREVIEW_LENGTH) }
             logger.error { "SyncError (${response.code}): $responseBody" }
             reportSyncEvent(userId, SyncEventStatus.SYNC_FAILED, "Server answered ${response.code}")
-            throw SyncYomiException(mergeFailureMessage(userId, response.code, response.headers["Retry-After"], responseBody))
+            val redirected = response.priorResponse != null
+            val answeredBy = response.request.url.toString()
+            throw SyncYomiException(
+                mergeFailureMessage(userId, response.code, response.headers["Retry-After"], responseBody, redirected, answeredBy),
+            )
         }
 
         setSyncState(SyncManager.SyncState.Downloading(startDate))
@@ -361,8 +365,21 @@ object SyncYomiSyncService {
         code: Int,
         retryAfter: String?,
         body: String,
+        redirected: Boolean = false,
+        answeredBy: String = "",
     ): String =
         when (code) {
+            405 -> {
+                // a POST that was redirected is repeated as a GET, which the merge route does not allow
+                if (redirected) {
+                    "The sync server redirected the upload to $answeredBy, which only answers GET (405). " +
+                        "Use the address it redirects to (e.g. https:// instead of http://) as the host."
+                } else {
+                    "The sync server does not accept uploads at $answeredBy (405). " +
+                        "Check the host address and that a proxy in front of it allows POST."
+                }
+            }
+
             413 -> {
                 "The sync server rejected the upload as too large (413). Raise its request size limit."
             }

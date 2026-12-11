@@ -308,4 +308,19 @@ class SyncCheckpointTest : ApplicationTest() {
             assertTrue(state is SyncManager.SyncState.Error && state.message.contains("413"), "state: $state")
             assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
         }
+
+    @Test
+    fun `a 405 names the address that refused the upload and keeps the cursor`() =
+        runTest {
+            mergeStatus = 405
+
+            SyncManager.ensureSync(userId)
+
+            val state = lastSyncState()
+            assertTrue(
+                state is SyncManager.SyncState.Error && state.message.contains("405") && state.message.contains("/api/sync/v2/merge"),
+                "state: $state",
+            )
+            assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
+        }
 }
