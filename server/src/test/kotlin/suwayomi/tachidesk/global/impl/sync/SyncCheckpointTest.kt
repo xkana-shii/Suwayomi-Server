@@ -47,6 +47,7 @@ class SyncCheckpointTest : ApplicationTest() {
     private val events = mutableListOf<String>()
     private val deletionBodies = mutableListOf<String>()
     private val appNames = mutableListOf<String?>()
+    private var deletionAnswer = "{}"
 
     @BeforeEach
     fun setUp() {
@@ -61,6 +62,7 @@ class SyncCheckpointTest : ApplicationTest() {
         events.clear()
         deletionBodies.clear()
         appNames.clear()
+        deletionAnswer = "{}"
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
             val requestBody = exchange.requestBody.readAllBytes()
@@ -77,6 +79,10 @@ class SyncCheckpointTest : ApplicationTest() {
 
                     "/api/sync/v2/capabilities" -> {
                         """{"features":[]}""".toByteArray()
+                    }
+
+                    "/api/sync/v2/deletions" -> {
+                        deletionAnswer.toByteArray()
                     }
 
                     else -> {
@@ -104,7 +110,7 @@ class SyncCheckpointTest : ApplicationTest() {
             .edit()
             .clear()
             .apply()
-        clearTables(ChapterUserTable, ChapterTable, MangaUserTable, MangaTable)
+        clearTables(SyncPendingDeletionTable, ChapterUserTable, ChapterTable, MangaUserTable, MangaTable)
         transaction { UserAccountTable.deleteWhere { UserAccountTable.id eq userId } }
     }
 
@@ -148,4 +154,29 @@ class SyncCheckpointTest : ApplicationTest() {
             assertEquals(emptySet(), SyncYomiSyncService.pendingDeletedChapters(userId))
             assertTrue(appNames.all { it == "Suwayomi" }, appNames.toString())
         }
+
+    @Test
+    fun `manga tombstones stay pending until the server reports applying them`() =
+        runTest {
+            SyncYomiSyncService.rememberDeletedManga(listOf("1|/gone"))
+
+            deletionAnswer = """{"acknowledged":1}"""
+            SyncManager.ensureSync(userId)
+            assertTrue(deletionBodies.single().contains("\"kind\":\"manga\",\"key\":\"1|/gone\",\"at\":"), deletionBodies.single())
+            assertEquals(setOf("1|/gone"), SyncYomiSyncService.pendingDeletedManga(userId))
+
+            deletionAnswer = """{"acknowledged":1,"applied":1}"""
+            SyncManager.ensureSync(userId)
+            assertEquals(emptySet(), SyncYomiSyncService.pendingDeletedManga(userId))
+        }
+
+    @Test
+    fun `chapter keys queued by older builds in the preferences are moved to the database`() {
+        val prefs = Injekt.get<Application>().getSharedPreferences("sync", Context.MODE_PRIVATE)
+        prefs.edit().putStringSet("pending_deleted_chapter_keys_$userId", setOf("legacy")).apply()
+        SyncDeletionQueue.resetLegacyImport()
+
+        assertEquals(setOf("legacy"), SyncYomiSyncService.pendingDeletedChapters(userId))
+        assertTrue(!prefs.contains("pending_deleted_chapter_keys_$userId"))
+    }
 }

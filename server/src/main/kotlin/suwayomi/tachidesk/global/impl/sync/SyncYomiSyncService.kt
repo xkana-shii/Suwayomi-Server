@@ -11,6 +11,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import io.javalin.http.HttpStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -64,7 +65,33 @@ object SyncYomiSyncService {
     internal data class DeletionItem(
         val kind: String,
         val key: String,
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val at: Long? = null,
     )
+
+    @Serializable
+    internal data class DeletionResponse(
+        val acknowledged: Long = 0,
+        val applied: Long? = null,
+    )
+
+    private val lenientJson = Json { ignoreUnknownKeys = true }
+
+    /** whether a 2xx answer accounts for every item; only a server that reads `items` reports `applied` */
+    internal fun deletionResponseCoversEveryItem(
+        body: String,
+        itemCount: Int,
+    ): Boolean {
+        if (body.isBlank() || itemCount <= 0) return false
+        val response =
+            try {
+                lenientJson.decodeFromString(DeletionResponse.serializer(), body)
+            } catch (_: IllegalArgumentException) {
+                return false
+            }
+        val applied = response.applied ?: return false
+        return maxOf(response.acknowledged, applied) >= itemCount
+    }
 
     /** [items] is what current servers read; [deletedChapters] is the legacy shape older servers still apply */
     @Serializable
@@ -97,7 +124,6 @@ object SyncYomiSyncService {
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
     private const val PREF_V2_SUPPORTED = "server_supports_v2"
     private val fullSyncInterval = 24.hours
-    private val pendingDeletionsLock = Any()
 
     @Serializable
     private enum class SyncEventStatus {
@@ -253,16 +279,7 @@ object SyncYomiSyncService {
             if (full) editor.putLong("${PREF_LAST_FULL_SYNC}_$userId", startDate.toEpochMilliseconds())
         }
         editor.apply()
-        if (result.sentDeletedCategories.isNotEmpty()) {
-            synchronized(pendingDeletionsLock) {
-                syncPreferences
-                    .edit()
-                    .putStringSet(
-                        "${PREF_PENDING_DELETED_CATEGORIES}_$userId",
-                        pendingDeletedCategories(userId) - result.sentDeletedCategories,
-                    ).apply()
-            }
-        }
+        SyncDeletionQueue.remove(userId, SyncDeletionQueue.KIND_CATEGORY, result.sentDeletedCategories)
     }
 
     suspend fun reportOutcome(
@@ -320,16 +337,36 @@ object SyncYomiSyncService {
         uid: Long,
     ) {
         if (uid == 0L || !userConfig.syncYomiEnabled.value(userId)) return
-        synchronized(pendingDeletionsLock) {
-            syncPreferences
-                .edit()
-                .putStringSet("${PREF_PENDING_DELETED_CATEGORIES}_$userId", pendingDeletedCategories(userId) + uid.toString())
-                .apply()
-        }
+        queue(userId)
+        SyncDeletionQueue.add(userId, SyncDeletionQueue.KIND_CATEGORY, listOf(uid.toString()))
     }
 
-    private fun pendingDeletedCategories(userId: Int): Set<String> =
-        syncPreferences.getStringSet("${PREF_PENDING_DELETED_CATEGORIES}_$userId", emptySet()).orEmpty().toSet()
+    private fun queue(userId: Int): SyncDeletionQueue {
+        SyncDeletionQueue.importLegacy(
+            userId,
+            syncPreferences,
+            mapOf(
+                PREF_PENDING_DELETED_CATEGORIES to SyncDeletionQueue.KIND_CATEGORY,
+                PREF_PENDING_DELETED_CHAPTERS to SyncDeletionQueue.KIND_CHAPTER,
+            ),
+        )
+        return SyncDeletionQueue
+    }
+
+    private fun pendingDeletedCategories(userId: Int): Set<String> = queue(userId).pending(userId, SyncDeletionQueue.KIND_CATEGORY).keys
+
+    /** manga hard-deleted from the database are tombstoned for every user that syncs */
+    fun rememberDeletedManga(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        val now = Clock.System.now().epochSeconds
+        syncingUsers().forEach { queue(it).add(it, SyncDeletionQueue.KIND_MANGA, keys, now) }
+    }
+
+    private fun syncingUsers(): List<Int> =
+        transaction { UserAccountTable.selectAll().map { it[UserAccountTable.id].value } }
+            .filter { userConfig.syncYomiEnabled.value(it) }
+
+    internal fun pendingDeletedManga(userId: Int): Set<String> = queue(userId).pending(userId, SyncDeletionQueue.KIND_MANGA).keys
 
     fun recordChapterListChange(
         removedKeys: Collection<String>,
@@ -337,20 +374,17 @@ object SyncYomiSyncService {
     ) {
         if (removedKeys.isEmpty() && addedKeys.isEmpty()) return
         val userIds = transaction { UserAccountTable.selectAll().map { it[UserAccountTable.id].value } }
-        synchronized(pendingDeletionsLock) {
-            val editor = syncPreferences.edit()
-            userIds.forEach { userId ->
-                val pending = pendingDeletedChapters(userId)
-                val tracked = if (userConfig.syncYomiEnabled.value(userId)) pending + removedKeys else pending
-                val updated = tracked - addedKeys.toSet()
-                if (updated != pending) editor.putStringSet("${PREF_PENDING_DELETED_CHAPTERS}_$userId", updated)
+        val added = addedKeys.toSet()
+        userIds.forEach { userId ->
+            queue(userId)
+            if (userConfig.syncYomiEnabled.value(userId)) {
+                SyncDeletionQueue.add(userId, SyncDeletionQueue.KIND_CHAPTER, removedKeys.filterNot { it in added })
             }
-            editor.apply()
+            SyncDeletionQueue.remove(userId, SyncDeletionQueue.KIND_CHAPTER, added)
         }
     }
 
-    internal fun pendingDeletedChapters(userId: Int): Set<String> =
-        syncPreferences.getStringSet("${PREF_PENDING_DELETED_CHAPTERS}_$userId", emptySet()).orEmpty().toSet()
+    internal fun pendingDeletedChapters(userId: Int): Set<String> = queue(userId).pending(userId, SyncDeletionQueue.KIND_CHAPTER).keys
 
     private suspend fun submitDeletedChapters(
         userId: Int,
@@ -358,24 +392,31 @@ object SyncYomiSyncService {
         apiKey: String,
     ) {
         val sent = pendingDeletedChapters(userId)
-        if (sent.isEmpty()) return
+        val manga = queue(userId).pending(userId, SyncDeletionQueue.KIND_MANGA)
+        if (sent.isEmpty() && manga.isEmpty()) return
 
+        // chapters first: a manga tombstone removes the row the chapter keys belong to
+        val items = sent.map { DeletionItem("chapter", it) } + manga.map { (key, at) -> DeletionItem("manga", key, at) }
         val body =
             Json
                 .encodeToString(
                     DeletionRequest.serializer(),
-                    DeletionRequest(items = sent.map { DeletionItem("chapter", it) }, deletedChapters = sent.toList()),
+                    DeletionRequest(items = items, deletedChapters = sent.toList()),
                 ).toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = POST(url = "$host/api/sync/v2/deletions", headers = baseHeaders(apiKey, userId).build(), body = body)
         // idempotent: the server dedupes keys it already tombstoned, so a lost answer is only a resend
         var code = -1
+        var answer = ""
         for ((attempt, pause) in (listOf(0.seconds) + RETRY_DELAYS).withIndex()) {
             if (attempt > 0) delay(pause)
             code =
                 try {
-                    syncClient().newCall(request).await().use { it.code }
+                    syncClient().newCall(request).await().use {
+                        answer = if (it.isSuccessful) it.body.string() else ""
+                        it.code
+                    }
                 } catch (e: IOException) {
-                    logger.warn { "SyncYomi v2 chapter deletions not sent: ${e.message}" }
+                    logger.warn { "SyncYomi v2 deletions not sent: ${e.message}" }
                     -1
                 }
             if (code !in 500..599 && code != -1) break
@@ -384,13 +425,17 @@ object SyncYomiSyncService {
             logger.warn { "SyncYomi v2 chapter deletions not applied: $code" }
             return
         }
-        synchronized(pendingDeletionsLock) {
-            syncPreferences
-                .edit()
-                .putStringSet("${PREF_PENDING_DELETED_CHAPTERS}_$userId", pendingDeletedChapters(userId) - sent)
-                .apply()
+        // chapter keys are honoured through the legacy list by every server
+        SyncDeletionQueue.remove(userId, SyncDeletionQueue.KIND_CHAPTER, sent)
+        // manga keys have no legacy shape: an older server answers 200 and ignores them
+        if (manga.isNotEmpty()) {
+            if (deletionResponseCoversEveryItem(answer, items.size)) {
+                SyncDeletionQueue.remove(userId, SyncDeletionQueue.KIND_MANGA, manga.keys)
+            } else {
+                logger.debug { "SyncYomi v2 deletions: manga tombstones stay pending, the server did not report applying them" }
+            }
         }
-        logger.debug { "SyncYomi v2 chapter deletions applied: ${sent.size} keys" }
+        logger.debug { "SyncYomi v2 deletions sent: ${sent.size} chapters, ${manga.size} manga" }
     }
 
     private fun baseHeaders(

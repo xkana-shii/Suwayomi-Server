@@ -40,8 +40,11 @@ Storage: the `FORK_BACKUP_COMPAT` table, created idempotently by `ForkSchema`.
 | Deletions are retried on network errors and 5xx; the merge is sent once | Implemented |
 | 10-minute read/write timeouts; `X-App-Name: Suwayomi`, `X-App-Version` | Verified (headers) |
 | Sync payloads carry the kept Komikku data | Implemented |
-| Manga, history and source-category tombstones; `applied` acknowledgement | Missing |
-| Persistent DB-backed deletion queues (still SharedPreferences) | Missing |
+| Manga tombstones from "clear database" (with time `at`), cleared only when `applied` covers every item | Verified |
+| Pending deletions are stored in `FORK_SYNC_PENDING_DELETION`; queues of older builds are moved over from the preferences | Verified |
+| History tombstones | Not applicable: Suwayomi has no history removal to report |
+| Source-category tombstones | Missing (Suwayomi has no source categories) |
+| Applying incoming tombstones (root 11000) locally | Missing |
 | Capability negotiation of `items`, multipart/resumable full sync, 413/429 handling | Missing |
 | Category matching by uid/hierarchy instead of a name fallback during sync | Missing |
 

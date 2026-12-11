@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import suwayomi.tachidesk.global.impl.sync.SyncYomiSyncService
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.directives.RequirePermissions
 import suwayomi.tachidesk.graphql.server.primitives.inIds
@@ -176,7 +177,14 @@ class InfoMutation {
                     return@transaction
                 }
 
+                val deletedKeys =
+                    MangaTable
+                        .select(MangaTable.sourceReference, MangaTable.url)
+                        .where { MangaTable.id inList idsToDelete }
+                        .map { "${it[MangaTable.sourceReference]}|${it[MangaTable.url]}" }
                 MangaTable.deleteWhere { MangaTable.id inIds idsToDelete }
+                // other devices remove them as well on their next sync
+                SyncYomiSyncService.rememberDeletedManga(deletedKeys)
             }
 
             ClearDatabasePayload(clientMutationId = input.clientMutationId, success = true)
