@@ -357,6 +357,7 @@ object SyncManager {
 
             // the server's answer is committed only once it has been applied locally
             suspend fun complete() {
+                result.backup?.deletions?.let { SyncTombstones.apply(userId, it) }
                 SyncYomiSyncService.commit(userId, result, full, startInstant)
                 markSyncSchema(userId, converge)
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)

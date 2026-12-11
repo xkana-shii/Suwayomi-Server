@@ -12,6 +12,7 @@ import android.content.Context
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.protobuf.ProtoBuf
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.TestInstance
 import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupDeletedItem
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
@@ -179,4 +181,79 @@ class SyncCheckpointTest : ApplicationTest() {
         assertEquals(setOf("legacy"), SyncYomiSyncService.pendingDeletedChapters(userId))
         assertTrue(!prefs.contains("pending_deleted_chapter_keys_$userId"))
     }
+
+    private fun libraryManga(url: String): Int =
+        transaction {
+            val id =
+                MangaTable
+                    .insertAndGetId {
+                        it[MangaTable.url] = url
+                        it[title] = url
+                        it[sourceReference] = 1
+                    }.value
+            MangaUserTable.insertAndGetId {
+                it[manga] = id
+                it[user] = userId
+                it[inLibrary] = true
+            }
+            id
+        }
+
+    private fun inLibrary(mangaId: Int) =
+        transaction {
+            MangaUserTable
+                .selectAll()
+                .where { (MangaUserTable.manga eq mangaId) and (MangaUserTable.user eq userId) }
+                .single()[MangaUserTable.inLibrary]
+        }
+
+    @Test
+    fun `incoming tombstones remove older library entries and history of this user only`() =
+        runTest {
+            val old = libraryManga("/old")
+            val newer = libraryManga("/newer")
+            val untimed = libraryManga("/untimed")
+            val chapterId =
+                transaction {
+                    ChapterTable
+                        .insertAndGetId {
+                            it[url] = "/old/1"
+                            it[name] = "1"
+                            it[sourceOrder] = 1
+                            it[manga] = old
+                        }.value
+                        .also { chapter ->
+                            ChapterUserTable.insertAndGetId {
+                                it[ChapterUserTable.chapter] = chapter
+                                it[user] = userId
+                                it[lastReadAt] = 100
+                            }
+                        }
+                }
+            val future = System.currentTimeMillis() / 1000 + 3600
+            mergeAnswer =
+                Backup(
+                    emptyList(),
+                    deletions =
+                        listOf(
+                            BackupDeletedItem("manga", "1|/old", at = future),
+                            BackupDeletedItem("manga", "1|/newer", at = 1),
+                            BackupDeletedItem("manga", "1|/untimed"),
+                            BackupDeletedItem("history", "1|/old\u001f/old/1", at = future),
+                            BackupDeletedItem("saved_search", "s|1"),
+                        ),
+                )
+
+            SyncManager.ensureSync(userId)
+
+            assertTrue(lastSyncState() is SyncManager.SyncState.Success, "state: ${lastSyncState()}")
+            assertEquals(false, inLibrary(old))
+            assertEquals(true, inLibrary(newer))
+            assertEquals(true, inLibrary(untimed))
+            val readAt =
+                transaction {
+                    ChapterUserTable.selectAll().where { ChapterUserTable.chapter eq chapterId }.single()[ChapterUserTable.lastReadAt]
+                }
+            assertEquals(0L, readAt)
+        }
 }

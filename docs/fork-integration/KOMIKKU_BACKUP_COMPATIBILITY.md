@@ -16,7 +16,7 @@ SyncYomi client. Statuses:
 | Root 600 saved searches, 610 feeds | Kept, not applied (Verified) | |
 | Root 602 source categories | Kept, not applied (Verified) | |
 | Root 11001 sync items | Kept, not applied (Verified) | Payload is kept as opaque bytes |
-| Root 11000 deletions | Decoded only | Not applied on restore and not produced |
+| Root 11000 deletions | Applied during sync | See the SyncYomi table. A plain backup restore does not apply them |
 | Manga 107, 113, 114, 600, 601, 10001, 10002 | Kept, not applied (Verified) | Keyed by source + url per user |
 | Manga 602/603/800–805 custom metadata | Verified | Maps to the shared metadata overrides |
 | Manga 10000 customInfoIncluded | Verified | `true`: overrides the payload omits are cleared. `null` (older payloads): nothing is cleared. An external metadata provider mode is never cleared |
@@ -44,7 +44,11 @@ Storage: the `FORK_BACKUP_COMPAT` table, created idempotently by `ForkSchema`.
 | Pending deletions are stored in `FORK_SYNC_PENDING_DELETION`; queues of older builds are moved over from the preferences | Verified |
 | History tombstones | Not applicable: Suwayomi has no history removal to report |
 | Source-category tombstones | Missing (Suwayomi has no source categories) |
-| Applying incoming tombstones (root 11000) locally | Missing |
+| Incoming manga tombstones: the manga leaves the syncing user's library only when the tombstone has a time and the user's row is older. Shared rows are never deleted | Verified |
+| Incoming history tombstones clear the user's read time when it is not newer | Verified |
+| Incoming category tombstones (`uid:` / `name:`) remove the user's category without queuing it back | Implemented |
+| Incoming chapter tombstones | Left to the next source refresh, which owns the shared chapter list |
+| Incoming saved search, source category and settings tombstones | Not applied (no Suwayomi equivalent) |
 | Capability negotiation of `items`, multipart/resumable full sync, 413/429 handling | Missing |
 | Category matching by uid/hierarchy instead of a name fallback during sync | Missing |
 
