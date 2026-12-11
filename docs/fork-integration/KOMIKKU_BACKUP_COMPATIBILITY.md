@@ -50,7 +50,7 @@ Storage: the `FORK_BACKUP_COMPAT` table, created idempotently by `ForkSchema`.
 | Incoming chapter tombstones | Left to the next source refresh, which owns the shared chapter list |
 | Incoming saved search, source category and settings tombstones | Not applied (no Suwayomi equivalent) |
 | Capability negotiation of `items`, multipart/resumable full sync, 413/429 handling | Missing |
-| Category matching by uid/hierarchy instead of a name fallback during sync | Missing |
+| Sync matches categories by uid. Two different uids are never merged, even with the same name. Only where one side has no uid does the name path (`Parent/Child`) decide. This covers the v1 merge, manga category mapping and local category removal | Verified (v1 merge); implemented (removal) |
 
 ## Not done
 

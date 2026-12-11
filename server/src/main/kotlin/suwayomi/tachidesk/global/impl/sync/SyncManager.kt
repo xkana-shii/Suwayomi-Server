@@ -417,12 +417,21 @@ object SyncManager {
             }
 
             if (userConfig.syncDataCategories.value(userId)) {
-                val mergedUids = newSyncData.backupCategories.map { it.uid }.toSet()
-                val mergedNames = newSyncData.backupCategories.map { it.name }.toSet()
-                val localCategories = Category.getCategoryList(userId).filterNot { it.isDefaultCategory } // Exclude system category
+                val merged = newSyncData.backupCategories
+                val mergedPaths = CategoryIdentity.paths(merged)
+                val allLocal = Category.getCategoryList(userId)
+                val localPaths =
+                    CategoryIdentity.paths(
+                        allLocal.associate { it.id to it.name },
+                        allLocal.associate { it.id to it.parentId },
+                    )
+                val localCategories = allLocal.filterNot { it.isDefaultCategory } // Exclude system category
+                // kept when the merge has it: same uid, or the same name path where a uid is missing
                 val categoriesToDelete =
-                    localCategories.filter {
-                        it.uid !in mergedUids && it.name !in mergedNames
+                    localCategories.filter { local ->
+                        merged.none {
+                            CategoryIdentity.sameCategory(local.uid, localPaths.getValue(local.id), it.uid, mergedPaths.getValue(it))
+                        }
                     }
                 if (categoriesToDelete.isNotEmpty()) {
                     transaction {

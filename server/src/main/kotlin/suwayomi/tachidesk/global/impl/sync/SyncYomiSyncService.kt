@@ -679,7 +679,9 @@ object SyncYomiSyncService {
 
         val localCategoriesMapByOrder = localCategories.associateBy { it.order }
         val remoteCategoriesMapByOrder = remoteCategories.associateBy { it.order }
-        val mergedCategoriesMapByName = mergedCategories.associateBy { it.name }
+        val mergedPaths = CategoryIdentity.paths(mergedCategories)
+        val localPaths = CategoryIdentity.paths(localCategories)
+        val remotePaths = CategoryIdentity.paths(remoteCategories)
 
         fun updateCategories(
             theManga: BackupManga,
@@ -689,7 +691,8 @@ object SyncYomiSyncService {
                 categories =
                     theManga.categories.mapNotNull {
                         theMap[it]?.let { category ->
-                            mergedCategoriesMapByName[category.name]?.order
+                            val path = localPaths[category] ?: remotePaths[category] ?: category.name
+                            CategoryIdentity.find(category, path, mergedCategories, mergedPaths)?.order
                         }
                     },
             )
@@ -850,7 +853,7 @@ object SyncYomiSyncService {
         return mergedChapters
     }
 
-    private fun mergeCategoriesLists(
+    internal fun mergeCategoriesLists(
         userId: Int,
         localCategoriesList: List<BackupCategory>?,
         remoteCategoriesList: List<BackupCategory>?,
@@ -860,23 +863,17 @@ object SyncYomiSyncService {
         val result = mutableListOf<BackupCategory>()
         val processedLocals = mutableSetOf<BackupCategory>()
 
-        val localMapByUid = localCategoriesList.filter { it.uid != 0L }.associateBy { it.uid }
-        val localMapByName = localCategoriesList.associateBy { it.name }
+        val localPaths = CategoryIdentity.paths(localCategoriesList)
+        val remotePaths = CategoryIdentity.paths(remoteCategoriesList)
 
         val lastSyncTime = syncPreferences.getLong("last_sync_timestamp_$userId", 0)
 
         remoteCategoriesList.forEach { remote ->
-            var localMatch: BackupCategory? = null
-
-            // 1. Try match by UID
-            if (remote.uid != 0L) {
-                localMatch = localMapByUid[remote.uid]
-            }
-
-            // 2. Try match by Name (fallback)
-            if (localMatch == null) {
-                localMatch = localMapByName[remote.name]
-            }
+            // by uid; by name path only where one side has no uid (two uids are never the same category)
+            val localMatch =
+                CategoryIdentity
+                    .find(remote, remotePaths.getValue(remote), localCategoriesList, localPaths)
+                    ?.takeIf { it !in processedLocals }
 
             if (localMatch != null) {
                 processedLocals.add(localMatch)
