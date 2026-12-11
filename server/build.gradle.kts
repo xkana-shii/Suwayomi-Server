@@ -215,6 +215,11 @@ tasks {
                 .get()
                 .asFile.absolutePath,
         )
+        // fork: opt-in large-library test, e.g. -PperfManga=50000
+        project.findProperty("perfManga")?.let {
+            systemProperty("suwayomi.test.perfManga", it)
+            maxHeapSize = project.findProperty("perfHeap")?.toString() ?: "4g"
+        }
         listOf(
             "testDatabaseType" to "databaseType",
             "testDatabaseUrl" to "databaseUrl",

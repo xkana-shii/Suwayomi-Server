@@ -12,6 +12,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.jdbc.batchUpsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -131,6 +132,30 @@ object BackupCompatStore {
         key: String,
         value: BackupMangaCompat,
     ) = put(userId, KIND_MANGA, key, BackupMangaCompat.serializer(), value.takeUnless { it.isEmpty })
+
+    /** one batched write for a whole backup; empty entries are skipped */
+    fun putMangas(
+        userId: Int,
+        values: Map<String, BackupMangaCompat>,
+    ) {
+        val entries = values.filterValues { !it.isEmpty }
+        if (entries.isEmpty()) return
+        transaction {
+            entries.entries.chunked(1000).forEach { chunk ->
+                BackupCompatTable.batchUpsert(
+                    chunk,
+                    BackupCompatTable.user,
+                    BackupCompatTable.kind,
+                    BackupCompatTable.keyHash,
+                ) { (key, value) ->
+                    this[BackupCompatTable.user] = userId
+                    this[BackupCompatTable.kind] = KIND_MANGA
+                    this[BackupCompatTable.keyHash] = hash(key)
+                    this[BackupCompatTable.payload] = encode(BackupMangaCompat.serializer(), value)
+                }
+            }
+        }
+    }
 
     fun getCategories(
         userId: Int,

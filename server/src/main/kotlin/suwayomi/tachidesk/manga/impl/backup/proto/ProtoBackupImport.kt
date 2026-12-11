@@ -383,20 +383,21 @@ object ProtoBackupImport : ProtoBackupBase() {
             }
         }
         if (flags.includeManga) {
-            backup.backupManga.forEach { manga ->
-                val compat =
-                    BackupMangaCompat(
-                        favoriteModifiedAt = manga.favoriteModifiedAt,
-                        nextUpdate = manga.nextUpdate,
-                        legacyNextUpdate = manga.legacyNextUpdate,
-                        mergedEntries = manga.mergedEntries,
-                        flatMetadata = manga.flatMetadata,
-                        mergedMangaReferencesIncluded = manga.mergedMangaReferencesIncluded,
-                        mergeSettings = manga.mergeSettings,
-                        readDurations = manga.history.filter { it.readDuration != 0L }.associate { it.url to it.readDuration },
-                    )
-                if (!compat.isEmpty) BackupCompatStore.putManga(userId, BackupCompatStore.mangaKey(manga.source, manga.url), compat)
-            }
+            val compat =
+                backup.backupManga.associate { manga ->
+                    BackupCompatStore.mangaKey(manga.source, manga.url) to
+                        BackupMangaCompat(
+                            favoriteModifiedAt = manga.favoriteModifiedAt,
+                            nextUpdate = manga.nextUpdate,
+                            legacyNextUpdate = manga.legacyNextUpdate,
+                            mergedEntries = manga.mergedEntries,
+                            flatMetadata = manga.flatMetadata,
+                            mergedMangaReferencesIncluded = manga.mergedMangaReferencesIncluded,
+                            mergeSettings = manga.mergeSettings,
+                            readDurations = manga.history.filter { it.readDuration != 0L }.associate { it.url to it.readDuration },
+                        )
+                }
+            BackupCompatStore.putMangas(userId, compat)
         }
     }
 }

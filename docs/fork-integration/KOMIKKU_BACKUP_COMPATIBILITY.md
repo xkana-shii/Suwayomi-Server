@@ -55,8 +55,23 @@ Storage: the `FORK_BACKUP_COMPAT` table, created idempotently by `ForkSchema`.
 | Multipart/resumable full sync | Missing: unmodified SyncYomi offers no such endpoint, and Komikku `origin/main` has none either |
 | Sync matches categories by uid. Two different uids are never merged, even with the same name. Only where one side has no uid does the name path (`Parent/Child`) decide. This covers the v1 merge, manga category mapping and local category removal | Verified (v1 merge); implemented (removal) |
 
+## Performance
+
+`LargeLibraryPerfTest` is opt-in: `./gradlew :server:test -PperfManga=50000 --tests '*LargeLibraryPerfTest*'`. The test JVM
+gets a 4 GB heap; pass `-PperfHeap=...` to change it. It seeds library manga with ten chapters each, half of them read,
+exports a backup, adds a Komikku merged entry to every manga and restores it, then exports again.
+
+Measured on 2026-12-11 on a developer machine with H2, run once each:
+
+| Library | Payload | Export | Restore | Export after restore |
+|---|---|---|---|---|
+| 2,000 manga / 20,000 chapters | 1.1 MiB | 1.5 s | 6.5 s | 0.5 s |
+| 50,000 manga / 500,000 chapters | 28.4 MiB | 10.4 s | 3 min 22 s | 27.3 s |
+
+Restore time grows linearly, at about 4 ms per manga. The Komikku-only data is written in one batched upsert per
+1,000 manga.
+
 ## Not done
 
 - WebUI/API for saved searches, source categories, feeds, extension stores and merged manga.
-- Performance tests (50k manga / 500k chapters).
 - Integration tests against a real SyncYomi server and a real Komikku install. The tests use a local fake server only.
