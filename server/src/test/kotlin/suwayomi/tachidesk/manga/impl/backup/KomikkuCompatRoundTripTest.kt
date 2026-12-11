@@ -1,0 +1,130 @@
+package suwayomi.tachidesk.manga.impl.backup
+
+/*
+ * Copyright (C) Contributors to the Suwayomi project
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.protobuf.ProtoBuf
+import okio.Buffer
+import okio.buffer
+import okio.gzip
+import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.TestInstance
+import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupExport
+import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupImport
+import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategory
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExtensionStore
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupFeed
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupFlatMetadata
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupHistory
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMergeSettings
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMergedEntry
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSavedSearch
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSearchMetadata
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSourceCategory
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSyncItem
+import suwayomi.tachidesk.manga.model.table.BackupCompatTable
+import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
+import suwayomi.tachidesk.manga.model.table.CategoryTable
+import suwayomi.tachidesk.manga.model.table.ChapterTable
+import suwayomi.tachidesk.manga.model.table.ChapterUserTable
+import suwayomi.tachidesk.manga.model.table.MangaMetaTable
+import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.manga.model.table.MangaUserTable
+import suwayomi.tachidesk.test.ApplicationTest
+import suwayomi.tachidesk.test.clearTables
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Komikku data Suwayomi does not apply survives a restore followed by an export. */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class KomikkuCompatRoundTripTest : ApplicationTest() {
+    private val flags =
+        BackupFlags(
+            includeManga = true,
+            includeCategories = true,
+            includeChapters = true,
+            includeTracking = true,
+            includeHistory = true,
+            includeClientData = true,
+            includeServerSettings = false,
+            includeUserSettings = false,
+        )
+
+    @AfterEach
+    fun tearDown() {
+        clearTables(BackupCompatTable, CategoryMangaTable, MangaUserTable, ChapterUserTable, ChapterTable, MangaMetaTable, MangaTable)
+        transaction { CategoryTable.deleteWhere { CategoryTable.isDefaultCategory neq true } }
+    }
+
+    private fun gzip(bytes: ByteArray): Buffer = Buffer().also { buf -> (buf as okio.Sink).gzip().buffer().use { it.write(bytes) } }
+
+    @Test
+    fun `komikku-only fields survive restore and export`() =
+        runTest {
+            val search = BackupSavedSearch("s", "q", "[]", 5)
+            val input =
+                Backup(
+                    backupManga =
+                        listOf(
+                            BackupManga(
+                                source = 1,
+                                url = "/compat",
+                                title = "Compat",
+                                favorite = true,
+                                chapters = listOf(BackupChapter(url = "/c1", name = "c1", read = true)),
+                                history = listOf(BackupHistory("/c1", 1_700_000_000_000, readDuration = 1234)),
+                                favoriteModifiedAt = 99,
+                                nextUpdate = 5,
+                                legacyNextUpdate = 6,
+                                mergedEntries = listOf(BackupMergedEntry(isInfoManga = true, mangaUrl = "/m", mangaSourceId = 2)),
+                                flatMetadata = BackupFlatMetadata(BackupSearchMetadata(uploader = "u", extra = "{}")),
+                                mergedMangaReferencesIncluded = true,
+                                mergeSettings = BackupMergeSettings(1, "/m", 2),
+                            ),
+                        ),
+                    backupCategories = listOf(BackupCategory(name = "Cat", order = 1, uid = 77, dateAdded = 10, dateModified = 20)),
+                    backupExtensionStores = listOf(BackupExtensionStore("https://repo/index.json", "Repo", signingKey = "k")),
+                    backupSavedSearches = listOf(search),
+                    backupSourceCategories = listOf(BackupSourceCategory(1, "SC", 0, listOf(5L), uid = 3)),
+                    backupFeeds = listOf(BackupFeed(5, false, search)),
+                    syncItems = listOf(BackupSyncItem("sy.source_category_order", "order", 1, 2, byteArrayOf(1, 2))),
+                )
+
+            val bytes = ProtoBuf.encodeToByteArray(Backup.serializer(), input)
+            ProtoBackupImport.restoreLegacy(1, gzip(bytes).inputStream(), flags = flags)
+
+            val out =
+                ProtoBackupExport.createBackup(1, flags).use { stream ->
+                    val raw = (okio.Buffer().readFrom(stream) as okio.Source).gzip().buffer().readByteArray()
+                    ProtoBuf.decodeFromByteArray(Backup.serializer(), raw)
+                }
+
+            assertEquals(input.backupExtensionStores, out.backupExtensionStores)
+            assertEquals(input.backupSavedSearches, out.backupSavedSearches)
+            assertEquals(input.backupSourceCategories, out.backupSourceCategories)
+            assertEquals(input.backupFeeds, out.backupFeeds)
+            assertEquals(input.syncItems, out.syncItems)
+            val manga = out.backupManga.single { it.url == "/compat" }
+            val inManga = input.backupManga.single()
+            assertEquals(inManga.favoriteModifiedAt, manga.favoriteModifiedAt)
+            assertEquals(inManga.nextUpdate, manga.nextUpdate)
+            assertEquals(inManga.legacyNextUpdate, manga.legacyNextUpdate)
+            assertEquals(inManga.mergedEntries, manga.mergedEntries)
+            assertEquals(inManga.flatMetadata, manga.flatMetadata)
+            assertEquals(inManga.mergeSettings, manga.mergeSettings)
+            assertEquals(1234L, manga.history.single().readDuration)
+            val cat = out.backupCategories.single { it.name == "Cat" }
+            assertEquals(10L to 20L, cat.dateAdded to cat.dateModified)
+        }
+}

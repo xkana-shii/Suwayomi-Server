@@ -34,4 +34,6 @@ data class BackupCategory(
     @ProtoNumber(900) var hidden: Boolean? = null,
     /** library update interval in days; null = the parent's interval or the global schedule */
     @ProtoNumber(903) var updateInterval: Int? = null,
+    @ProtoNumber(905) var dateAdded: Long = 0,
+    @ProtoNumber(906) var dateModified: Long = 0,
 )

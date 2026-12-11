@@ -54,8 +54,8 @@ data class BackupManga(
     @ProtoNumber(108) var excludedScanlators: List<String> = emptyList(),
     @ProtoNumber(110) var notes: String = "",
     // SY specific values
-    // @ProtoNumber(600) var mergedMangaReferences: List<BackupMergedMangaReference> = emptyList(),
-    // @ProtoNumber(601) var flatMetadata: BackupFlatMetadata? = null,
+    @ProtoNumber(600) var mergedEntries: List<BackupMergedEntry> = emptyList(),
+    @ProtoNumber(601) var flatMetadata: BackupFlatMetadata? = null,
     @ProtoNumber(602) var customStatus: Int = 0,
     @ProtoNumber(603) var customThumbnailUrl: String? = null,
     // J2K specific values
@@ -75,4 +75,12 @@ data class BackupManga(
     @ProtoNumber(618) var smartScanlatorMergeOverride: String? = null,
     /** repeated fields cannot tell "unset" from "empty": states that 614-616 are authoritative */
     @ProtoNumber(620) var scanlatorSettingsPresent: Boolean = false,
+    // fork: Komikku fields Suwayomi keeps without applying them (BackupCompatStore)
+    @ProtoNumber(107) var favoriteModifiedAt: Long? = null,
+    @ProtoNumber(113) var nextUpdate: Long = 0,
+    @ProtoNumber(114) var legacyNextUpdate: Long = 0,
+    /** true: the custom fields are authoritative, a missing one is a cleared override; null: an older payload */
+    @ProtoNumber(10000) var customInfoIncluded: Boolean? = null,
+    @ProtoNumber(10001) var mergedMangaReferencesIncluded: Boolean? = null,
+    @ProtoNumber(10002) var mergeSettings: BackupMergeSettings? = null,
 )

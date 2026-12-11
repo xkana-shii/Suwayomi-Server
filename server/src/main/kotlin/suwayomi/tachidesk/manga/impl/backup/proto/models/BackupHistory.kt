@@ -9,4 +9,5 @@ import kotlinx.serialization.protobuf.ProtoNumber
 data class BackupHistory(
     @ProtoNumber(1) @EncodeDefault var url: String = "",
     @ProtoNumber(2) @EncodeDefault var lastRead: Long = 0,
+    @ProtoNumber(3) var readDuration: Long = 0,
 )

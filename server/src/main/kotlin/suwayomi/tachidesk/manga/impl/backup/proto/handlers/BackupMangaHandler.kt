@@ -26,6 +26,7 @@ import org.jetbrains.exposed.v1.core.inSubQuery
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.batchUpsert
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -642,6 +643,8 @@ object BackupMangaHandler {
         overrides: Map<String, String>,
     ) {
         fun override(key: String) = overrides[key]?.takeIf { it.isNotBlank() }
+        // the custom fields below are authoritative: an absent one means "no override"
+        backupManga.customInfoIncluded = true
         backupManga.customTitle = override(Manga.OVERRIDE_TITLE_KEY)
         backupManga.customAuthor = override(Manga.OVERRIDE_AUTHOR_KEY)
         backupManga.customArtist = override(Manga.OVERRIDE_ARTIST_KEY)
@@ -680,6 +683,27 @@ object BackupMangaHandler {
         customDescription?.let { metaUpdates[Manga.OVERRIDE_DESCRIPTION_KEY] = it }
         if (customGenre != null || customStatus != null) metaUpdates[Manga.METADATA_MODE_KEY] = Manga.MODE_CUSTOM
         if (customThumbnailUrl != null) metaUpdates[Manga.COVER_MODE_KEY] = Manga.MODE_EXTERNAL
+
+        // Komikku's customInfoIncluded: the payload states every override, so the ones it omits were cleared.
+        // The source values come back with the next refresh; older payloads (null) never clear anything.
+        if (manga.customInfoIncluded == true) {
+            val cleared =
+                buildList {
+                    if (customTitle == null) add(Manga.OVERRIDE_TITLE_KEY)
+                    if (customAuthor == null) add(Manga.OVERRIDE_AUTHOR_KEY)
+                    if (customArtist == null) add(Manga.OVERRIDE_ARTIST_KEY)
+                    if (customDescription == null) add(Manga.OVERRIDE_DESCRIPTION_KEY)
+                    if (customThumbnailUrl == null) add(Manga.COVER_MODE_KEY)
+                }
+            MangaMetaTable.deleteWhere { (MangaMetaTable.ref eq mangaId) and (MangaMetaTable.key inList cleared) }
+            // an external provider's mode is not a Komikku custom field and stays
+            if (customGenre == null && customStatus == null) {
+                MangaMetaTable.deleteWhere {
+                    (MangaMetaTable.ref eq mangaId) and (MangaMetaTable.key eq Manga.METADATA_MODE_KEY) and
+                        (MangaMetaTable.value eq Manga.MODE_CUSTOM)
+                }
+            }
+        }
         if (metaUpdates.isEmpty()) return
 
         val currentThumbnailUrl =
@@ -771,8 +795,9 @@ object BackupMangaHandler {
     ): Int {
         if (!bookmarked) return BookmarkColor.DEFAULT
         val backupColor = backupChapter.bookmarkColor?.takeIf { backupChapter.bookmark && BookmarkColor.isValid(it) }
-        // a backup without a color (or with the default color) does not erase a local color
-        return backupColor?.takeIf { it != BookmarkColor.DEFAULT } ?: localColor ?: backupColor ?: BookmarkColor.DEFAULT
+        // a stated color wins, the default included (Komikku and the fork write it for every bookmark);
+        // only a backup without the field keeps the local color
+        return backupColor ?: localColor ?: BookmarkColor.DEFAULT
     }
 
     private fun getMangaChapterToRestoreInfo(

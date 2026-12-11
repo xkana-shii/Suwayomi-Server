@@ -20,6 +20,14 @@ data class Backup(
     // fork: Mihon-compatible preferences, kept last so positional construction of the fields above still works
     @ProtoNumber(104) var backupPreferences: List<BackupPreference> = emptyList(),
     @ProtoNumber(105) var backupSourcePreferences: List<BackupSourcePreferences> = emptyList(),
+    // fork: Komikku/TachiyomiSY root fields
+    @ProtoNumber(106) var backupExtensionStores: List<BackupExtensionStore> = emptyList(),
+    @ProtoNumber(600) var backupSavedSearches: List<BackupSavedSearch> = emptyList(),
+    @ProtoNumber(602) var backupSourceCategories: List<BackupSourceCategory> = emptyList(),
+    @ProtoNumber(610) var backupFeeds: List<BackupFeed> = emptyList(),
+    // SyncYomi's root band: explicit tombstones and client-defined items
+    @ProtoNumber(11000) var deletions: List<BackupDeletedItem> = emptyList(),
+    @ProtoNumber(11001) var syncItems: List<BackupSyncItem> = emptyList(),
 ) {
     fun getSourceMap(): Map<Long, String> =
         backupSources

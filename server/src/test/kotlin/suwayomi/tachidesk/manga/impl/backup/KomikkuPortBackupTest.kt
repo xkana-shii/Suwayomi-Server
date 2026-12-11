@@ -157,6 +157,15 @@ class KomikkuPortBackupTest : ApplicationTest() {
     }
 
     @Test
+    fun `an explicit default bookmark color replaces a local color`() {
+        restore(komikkuManga)
+
+        restore(komikkuManga.copy(chapters = komikkuManga.chapters.map { it.copy(bookmarkColor = BookmarkColor.DEFAULT) }))
+
+        assertEquals(BookmarkColor.DEFAULT, chapterRows("/c2")[ChapterUserTable.bookmarkColor])
+    }
+
+    @Test
     fun `category hierarchy and smart bindings survive a backup round trip, same names in other branches included`() {
         fun create(
             name: String,
@@ -251,6 +260,30 @@ class KomikkuPortBackupTest : ApplicationTest() {
         assertEquals(listOf("Action", "Drama"), exported.customGenre)
         assertEquals(2, exported.customStatus)
         assertEquals("https://example.org/custom.jpg", exported.customThumbnailUrl)
+    }
+
+    @Test
+    fun `an authoritative payload clears the overrides it omits, an older payload keeps them`() {
+        restore(customManga)
+        val id = mangaRow("/custom-metadata")[MangaTable.id].value
+
+        restore(BackupManga(source = customManga.source, url = customManga.url, title = "My Title", customAuthor = "Other"))
+        assertEquals("My Title", Manga.getSharedMetadataOverrides(id)[Manga.OVERRIDE_TITLE_KEY])
+
+        restore(
+            BackupManga(
+                source = customManga.source,
+                url = customManga.url,
+                title = "My Title",
+                customAuthor = "Other",
+                customInfoIncluded = true,
+            ),
+        )
+        val overrides = Manga.getSharedMetadataOverrides(id)
+        assertEquals(null, overrides[Manga.OVERRIDE_TITLE_KEY])
+        assertEquals("Other", overrides[Manga.OVERRIDE_AUTHOR_KEY])
+        assertEquals(null, overrides[Manga.METADATA_MODE_KEY])
+        assertEquals(null, overrides[Manga.COVER_MODE_KEY])
     }
 
     @Test

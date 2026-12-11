@@ -201,7 +201,7 @@ object ProtoBackupExport : ProtoBackupBase() {
                     BackupSettingsHandler.backup(flags),
                     BackupUserSettingsHandler.backup(flags, userId),
                     backupSourcePreferences = BackupPreferenceHandler.backup(flags),
-                )
+                ).withCompat(userId)
             }
 
         val byteArray = parser.encodeToByteArray(Backup.serializer(), backup)
@@ -348,7 +348,7 @@ object ProtoBackupExport : ProtoBackupBase() {
                     BackupSettingsHandler.backup(flags),
                     BackupUserSettingsHandler.backup(flags, userId),
                     backupSourcePreferences = BackupPreferenceHandler.backup(flags),
-                )
+                ).withCompat(userId)
             }
 
         // serialize & gzip
@@ -386,4 +386,38 @@ object ProtoBackupExport : ProtoBackupBase() {
             updateCreateState(id, BackupCreateState.Failure)
         }
     }
+}
+
+/** fork: adds the Komikku data a restore kept without applying (see BackupCompatStore) */
+internal fun Backup.withCompat(userId: Int): Backup {
+    val root = BackupCompatStore.getRoot(userId)
+    val mangaCompat =
+        BackupCompatStore.getManga(userId, backupManga.map { BackupCompatStore.mangaKey(it.source, it.url) })
+    backupManga.forEach { manga ->
+        val compat = mangaCompat[BackupCompatStore.mangaKey(manga.source, manga.url)] ?: return@forEach
+        manga.favoriteModifiedAt = compat.favoriteModifiedAt
+        manga.nextUpdate = compat.nextUpdate
+        manga.legacyNextUpdate = compat.legacyNextUpdate
+        manga.mergedEntries = compat.mergedEntries
+        manga.flatMetadata = compat.flatMetadata
+        manga.mergedMangaReferencesIncluded = compat.mergedMangaReferencesIncluded
+        manga.mergeSettings = compat.mergeSettings
+        if (compat.readDurations.isNotEmpty()) {
+            manga.history = manga.history.map { it.copy(readDuration = compat.readDurations[it.url] ?: it.readDuration) }
+        }
+    }
+    val categoryCompat = BackupCompatStore.getCategories(userId, backupCategories.map { BackupCompatStore.categoryKey(it.uid, it.name) })
+    backupCategories.forEach { category ->
+        categoryCompat[BackupCompatStore.categoryKey(category.uid, category.name)]?.let {
+            category.dateAdded = it.dateAdded
+            category.dateModified = it.dateModified
+        }
+    }
+    return copy(
+        backupExtensionStores = root.extensionStores,
+        backupSavedSearches = root.savedSearches,
+        backupSourceCategories = root.sourceCategories,
+        backupFeeds = root.feeds,
+        syncItems = root.syncItems,
+    )
 }

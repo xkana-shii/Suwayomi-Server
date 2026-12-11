@@ -37,6 +37,9 @@ import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupSettingsHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupSourceHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupUserSettingsHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategoryCompat
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMangaCompat
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupRootCompat
 import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
@@ -303,6 +306,9 @@ object ProtoBackupImport : ProtoBackupBase() {
             BackupPreferenceHandler.restore(backup.backupSourcePreferences)
         }
 
+        // fork: Komikku data Suwayomi does not apply is kept for the next export
+        restoreCompat(userId, backup, flags)
+
         // Store source mapping for error messages
         val sourceMapping = backup.getSourceMap()
 
@@ -350,5 +356,47 @@ object ProtoBackupImport : ProtoBackupBase() {
         updateRestoreState(id, if (syncMode.isSync && errors.isNotEmpty()) BackupRestoreState.Failure else BackupRestoreState.Success)
 
         return validationResult
+    }
+
+    private fun restoreCompat(
+        userId: Int,
+        backup: Backup,
+        flags: BackupFlags,
+    ) {
+        BackupCompatStore.mergeRoot(
+            userId,
+            BackupRootCompat(
+                extensionStores = backup.backupExtensionStores,
+                savedSearches = backup.backupSavedSearches,
+                sourceCategories = backup.backupSourceCategories,
+                feeds = backup.backupFeeds,
+                syncItems = backup.syncItems,
+            ),
+        )
+        if (flags.includeCategories) {
+            backup.backupCategories.forEach {
+                BackupCompatStore.putCategory(
+                    userId,
+                    BackupCompatStore.categoryKey(it.uid, it.name),
+                    BackupCategoryCompat(it.dateAdded, it.dateModified),
+                )
+            }
+        }
+        if (flags.includeManga) {
+            backup.backupManga.forEach { manga ->
+                val compat =
+                    BackupMangaCompat(
+                        favoriteModifiedAt = manga.favoriteModifiedAt,
+                        nextUpdate = manga.nextUpdate,
+                        legacyNextUpdate = manga.legacyNextUpdate,
+                        mergedEntries = manga.mergedEntries,
+                        flatMetadata = manga.flatMetadata,
+                        mergedMangaReferencesIncluded = manga.mergedMangaReferencesIncluded,
+                        mergeSettings = manga.mergeSettings,
+                        readDurations = manga.history.filter { it.readDuration != 0L }.associate { it.url to it.readDuration },
+                    )
+                if (!compat.isEmpty) BackupCompatStore.putManga(userId, BackupCompatStore.mangaKey(manga.source, manga.url), compat)
+            }
+        }
     }
 }

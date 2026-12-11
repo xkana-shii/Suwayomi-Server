@@ -8,11 +8,13 @@ package suwayomi.tachidesk.server.database
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.manga.impl.chapter.ChapterBlacklist
 import suwayomi.tachidesk.manga.impl.chapter.ChapterVisibilityService
 import suwayomi.tachidesk.manga.impl.chapter.ScanlatorSettings
+import suwayomi.tachidesk.manga.model.table.BackupCompatTable
 import suwayomi.tachidesk.server.database.migration.helpers.UNLIMITED_TEXT
 import suwayomi.tachidesk.server.database.migration.helpers.toSqlName
 
@@ -34,6 +36,7 @@ object ForkSchema {
         transaction {
             ensureKomikkuPortColumns()
             ensureChapterUserFillermark()
+            SchemaUtils.create(BackupCompatTable)
         }
         // separate transactions: the blacklist entries are committed before the fillermark data is removed, so an
         // interrupted start resumes where it stopped
