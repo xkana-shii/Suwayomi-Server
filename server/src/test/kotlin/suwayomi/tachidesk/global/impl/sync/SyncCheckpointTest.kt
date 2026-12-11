@@ -323,4 +323,16 @@ class SyncCheckpointTest : ApplicationTest() {
             )
             assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
         }
+
+    @Test
+    fun `a trailing slash or spaces in the host do not change the request paths`() =
+        runTest {
+            userSettings.set(userId, userConfig.syncYomiHost, " http://127.0.0.1:${server.address.port}/ ")
+            mergeAnswer = Backup(listOf(BackupManga(source = 1, url = "/slash", title = "Slash", favorite = true)))
+
+            SyncManager.ensureSync(userId)
+
+            assertTrue(lastSyncState() is SyncManager.SyncState.Success, "state: ${lastSyncState()}")
+            assertEquals(42L, SyncYomiSyncService.syncCursor(userId))
+        }
 }

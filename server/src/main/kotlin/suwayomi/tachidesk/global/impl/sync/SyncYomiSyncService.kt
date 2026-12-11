@@ -211,7 +211,7 @@ object SyncYomiSyncService {
         setSyncState: (SyncManager.SyncState) -> Unit,
     ): SyncResult {
         val backup = syncData.backup ?: return SyncResult(null, changed = false, protocolV2 = true)
-        val host = userConfig.syncYomiHost.value(userId)
+        val host = syncHost(userId)
         val apiKey = userConfig.syncYomiApiKey.value(userId)
 
         // a server that asked to be left alone (429 Retry-After) is not contacted before that time
@@ -319,7 +319,7 @@ object SyncYomiSyncService {
 
     /** the cached probe is refreshed daily, so a server upgrade is noticed without changing the host */
     suspend fun supportsV2(userId: Int): Boolean {
-        val host = userConfig.syncYomiHost.value(userId)
+        val host = syncHost(userId)
         val probedAt = syncPreferences.getLong("${PREF_V2_PROBED_AT}_$userId", 0L)
         val fresh = Clock.System.now().toEpochMilliseconds() - probedAt < 24.hours.inWholeMilliseconds
         if (fresh && syncPreferences.getString("${PREF_V2_PROBED_HOST}_$userId", null) == host) {
@@ -397,6 +397,13 @@ object SyncYomiSyncService {
                 "Failed to sync: $code $body"
             }
         }
+
+    /** the configured host without surrounding spaces and trailing slashes, which would make `//api/...` */
+    internal fun syncHost(userId: Int): String =
+        userConfig.syncYomiHost
+            .value(userId)
+            .trim()
+            .trimEnd('/')
 
     fun syncCursor(userId: Int): Long = syncPreferences.getLong("${PREF_CURSOR}_$userId", 0L)
 
@@ -537,7 +544,7 @@ object SyncYomiSyncService {
             .build()
 
     private suspend fun pullSyncData(userId: Int): Pair<SyncData?, String> {
-        val host = userConfig.syncYomiHost.value(userId)
+        val host = syncHost(userId)
         val apiKey = userConfig.syncYomiApiKey.value(userId)
         val downloadUrl = "$host/api/sync/content"
 
@@ -596,7 +603,7 @@ object SyncYomiSyncService {
     ): String? {
         val backup = syncData.backup ?: return eTag
 
-        val host = userConfig.syncYomiHost.value(userId)
+        val host = syncHost(userId)
         val apiKey = userConfig.syncYomiApiKey.value(userId)
         val uploadUrl = "$host/api/sync/content"
 
@@ -640,7 +647,7 @@ object SyncYomiSyncService {
         message: String? = null,
     ) {
         try {
-            val host = userConfig.syncYomiHost.value(userId)
+            val host = syncHost(userId)
             val apiKey = userConfig.syncYomiApiKey.value(userId)
             val url = "$host/api/sync/event"
 
