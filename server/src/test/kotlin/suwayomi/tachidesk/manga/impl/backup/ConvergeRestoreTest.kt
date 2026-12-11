@@ -102,4 +102,21 @@ class ConvergeRestoreTest : ApplicationTest() {
         assertEquals(8L, row[MangaUserTable.version])
         assertTrue(row[MangaUserTable.lastModifiedAt] > 2000)
     }
+
+    @Test
+    fun `a meta value longer than its column is shortened instead of failing the restore`() {
+        restore(
+            BackupManga(source = 1, url = "/long-meta", title = "Long", favorite = true, meta = mapOf("long" to "x".repeat(5000))),
+            SyncRestoreMode.NONE,
+        )
+
+        val stored =
+            transaction {
+                MangaMetaTable
+                    .selectAll()
+                    .where { MangaMetaTable.key eq "long" }
+                    .single()[MangaMetaTable.value]
+            }
+        assertEquals(4096, stored.length)
+    }
 }
