@@ -20,6 +20,7 @@ class MangaBaka(
     private val json: Json by injectLazy()
 
     private val interceptors = ConcurrentHashMap<Int, MangaBakaInterceptor>()
+    private val pendingVerifiers = ConcurrentHashMap<Int, String>()
     private val apis =
         Cache
             .Builder<Int, MangaBakaApi>()
@@ -212,6 +213,10 @@ class MangaBaka(
         url: String,
     ) {
         val code = url.extractToken("code") ?: throw IOException("cannot find token")
+        // the state names the login URL the code belongs to; the list of trackers hands out a new one on every call
+        url.extractToken("state")?.let { state ->
+            MangaBakaApi.verifierFor(state)?.let { pendingVerifiers[userId] = it }
+        }
         login(userId, "user", code)
     }
 
@@ -221,7 +226,7 @@ class MangaBaka(
         username: String,
         password: String,
     ) {
-        val oauth = api(userId).getAccessToken(password)
+        val oauth = api(userId).getAccessToken(password, pendingVerifiers.remove(userId))
         interceptor(userId).setAuth(oauth)
         saveCredentials(userId, "user", oauth.accessToken)
         val scoreType =

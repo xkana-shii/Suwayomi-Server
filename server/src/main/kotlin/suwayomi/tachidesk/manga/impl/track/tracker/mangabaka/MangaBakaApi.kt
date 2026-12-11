@@ -37,6 +37,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Collections
 import java.util.Locale
+import java.util.UUID
 
 class MangaBakaApi(
     private val trackId: Int,
@@ -290,14 +291,17 @@ class MangaBakaApi(
             }
         }
 
-    suspend fun getAccessToken(code: String): MangaBakaOAuth =
+    suspend fun getAccessToken(
+        code: String,
+        verifier: String? = null,
+    ): MangaBakaOAuth =
         withIOContext {
             val formBody =
                 FormBody
                     .Builder()
                     .add("client_id", CLIENT_ID)
                     .add("code", code)
-                    .add("code_verifier", codeVerifier)
+                    .add("code_verifier", verifier ?: latestCodeVerifier())
                     .add("code_challenge_method", "S256")
                     .add("grant_type", "authorization_code")
                     .add("redirect_uri", REDIRECT_URI)
@@ -412,19 +416,58 @@ class MangaBakaApi(
         private const val CACHE_TTL_MS = 20_000L
         private const val MAX_CACHE_SIZE = 100
 
-        private var codeVerifier: String = ""
+        private const val MAX_PENDING_LOGINS = 20
+        private val PENDING_LOGIN_TTL_MS = 30 * 60 * 1000L
 
-        fun authUrl(): Uri =
-            "$OAUTH_URL/authorize"
+        // One verifier per login URL that was handed out. The URL is produced on every list of trackers, so a
+        // single shared verifier was replaced whenever the page refetched while the user was logging in.
+        private val pendingLogins = LinkedHashMap<String, Pair<String, Long>>()
+
+        private fun rememberLogin(
+            state: String,
+            verifier: String,
+        ) = synchronized(pendingLogins) {
+            val now = System.currentTimeMillis()
+            pendingLogins.entries.removeAll { now - it.value.second > PENDING_LOGIN_TTL_MS }
+            pendingLogins[state] = verifier to now
+            while (pendingLogins.size > MAX_PENDING_LOGINS) {
+                pendingLogins.remove(pendingLogins.keys.first())
+            }
+        }
+
+        /** the verifier of the login URL carrying [state], if it is still known */
+        fun verifierFor(state: String?): String? = synchronized(pendingLogins) { state?.let { pendingLogins[it]?.first } }
+
+        /** without a state (a code pasted by hand) the most recently handed out URL is assumed */
+        private fun latestCodeVerifier(): String =
+            synchronized(pendingLogins) {
+                pendingLogins.values
+                    .lastOrNull()
+                    ?.first
+                    .orEmpty()
+            }
+
+        fun authUrl(): Uri {
+            // MangaBaka requires an actually conformant PKCE process, unlike MAL
+            // 1. create verifier
+            // 2. create challenge from verifier (S256 hash -> base64 URL encode)
+            // 3. send challenge to /authorize
+            // 4. send verifier for access tokens to /token
+            val codes = PkceUtil.generateS256Codes()
+            val state = UUID.randomUUID().toString()
+            rememberLogin(state, codes.codeVerifier)
+            return "$OAUTH_URL/authorize"
                 .toUri()
                 .buildUpon()
                 .appendQueryParameter("client_id", CLIENT_ID)
-                .appendQueryParameter("code_challenge", getPkceS256ChallengeCode())
+                .appendQueryParameter("code_challenge", codes.codeChallenge)
+                .appendQueryParameter("state", state)
                 .appendQueryParameter("code_challenge_method", "S256")
                 .appendQueryParameter("response_type", "code")
                 .appendQueryParameter("scope", SCOPES)
                 .appendQueryParameter("redirect_uri", REDIRECT_URI)
                 .build()
+        }
 
         fun refreshTokenRequest(token: String) =
             POST(
@@ -438,16 +481,5 @@ class MangaBakaApi(
                         .add("redirect_uri", REDIRECT_URI)
                         .build(),
             )
-
-        private fun getPkceS256ChallengeCode(): String {
-            // MangaBaka requires an actually conformant PKCE process, unlike MAL
-            // 1. create verifier
-            // 2. create challenge from verifier (S256 hash -> base64 URL encode)
-            // 3. send challenge to /authorize
-            // 4. send verifier for access tokens to /token
-            val codes = PkceUtil.generateS256Codes()
-            codeVerifier = codes.codeVerifier
-            return codes.codeChallenge
-        }
     }
 }
