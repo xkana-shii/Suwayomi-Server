@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.network.await
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.javalin.http.HttpStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -25,6 +26,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSource
+import suwayomi.tachidesk.server.generated.BuildConfig
 import suwayomi.tachidesk.server.settings.userConfig
 import suwayomi.tachidesk.server.settings.userSettings
 import suwayomi.tachidesk.server.settings.value
@@ -36,6 +38,7 @@ import java.util.UUID
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -58,8 +61,16 @@ object SyncYomiSyncService {
     )
 
     @Serializable
-    private data class DeletedChapters(
-        val deletedChapters: List<String>,
+    internal data class DeletionItem(
+        val kind: String,
+        val key: String,
+    )
+
+    /** [items] is what current servers read; [deletedChapters] is the legacy shape older servers still apply */
+    @Serializable
+    internal data class DeletionRequest(
+        val items: List<DeletionItem> = emptyList(),
+        val deletedChapters: List<String> = emptyList(),
     )
 
     /**
@@ -351,21 +362,27 @@ object SyncYomiSyncService {
 
         val body =
             Json
-                .encodeToString(DeletedChapters.serializer(), DeletedChapters(sent.toList()))
-                .toRequestBody("application/json; charset=utf-8".toMediaType())
+                .encodeToString(
+                    DeletionRequest.serializer(),
+                    DeletionRequest(items = sent.map { DeletionItem("chapter", it) }, deletedChapters = sent.toList()),
+                ).toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = POST(url = "$host/api/sync/v2/deletions", headers = baseHeaders(apiKey, userId).build(), body = body)
-        val response =
-            try {
-                syncClient().newCall(request).await()
-            } catch (e: IOException) {
-                logger.warn { "SyncYomi v2 chapter deletions not sent: ${e.message}" }
-                return
-            }
-        response.use {
-            if (!it.isSuccessful) {
-                logger.warn { "SyncYomi v2 chapter deletions not applied: ${it.code}" }
-                return
-            }
+        // idempotent: the server dedupes keys it already tombstoned, so a lost answer is only a resend
+        var code = -1
+        for ((attempt, pause) in (listOf(0.seconds) + RETRY_DELAYS).withIndex()) {
+            if (attempt > 0) delay(pause)
+            code =
+                try {
+                    syncClient().newCall(request).await().use { it.code }
+                } catch (e: IOException) {
+                    logger.warn { "SyncYomi v2 chapter deletions not sent: ${e.message}" }
+                    -1
+                }
+            if (code !in 500..599 && code != -1) break
+        }
+        if (code !in 200..299) {
+            logger.warn { "SyncYomi v2 chapter deletions not applied: $code" }
+            return
         }
         synchronized(pendingDeletionsLock) {
             syncPreferences
@@ -385,13 +402,16 @@ object SyncYomiSyncService {
             .add("X-API-Token", apiKey)
             .add("X-Device-ID", deviceId(userId))
             .add("X-Device-Name", DEVICE_NAME)
+            .add("X-App-Name", SYNC_APP_NAME)
+            .add("X-App-Version", BuildConfig.VERSION)
 
     private fun syncClient() =
         network.client
             .newBuilder()
             .connectTimeout(30.seconds)
-            .readTimeout(30.seconds)
-            .writeTimeout(30.seconds)
+            // a large library's merge takes minutes on the server; aborting early leaves it unacknowledged
+            .readTimeout(10.minutes)
+            .writeTimeout(10.minutes)
             .build()
 
     private suspend fun pullSyncData(userId: Int): Pair<SyncData?, String> {
@@ -561,6 +581,30 @@ object SyncYomiSyncService {
                 meta = emptyMap(),
                 serverSettings = null,
                 userSettings = null,
+                // v1 replaces the whole remote file: keep the Komikku lists this server does not edit
+                backupExtensionStores =
+                    localSyncData.backup?.backupExtensionStores.orEmpty().ifEmpty {
+                        remoteSyncData.backup?.backupExtensionStores.orEmpty()
+                    },
+                backupSavedSearches =
+                    localSyncData.backup
+                        ?.backupSavedSearches
+                        .orEmpty()
+                        .ifEmpty { remoteSyncData.backup?.backupSavedSearches.orEmpty() },
+                backupSourceCategories =
+                    localSyncData.backup?.backupSourceCategories.orEmpty().ifEmpty {
+                        remoteSyncData.backup?.backupSourceCategories.orEmpty()
+                    },
+                backupFeeds =
+                    localSyncData.backup
+                        ?.backupFeeds
+                        .orEmpty()
+                        .ifEmpty { remoteSyncData.backup?.backupFeeds.orEmpty() },
+                syncItems =
+                    localSyncData.backup
+                        ?.syncItems
+                        .orEmpty()
+                        .ifEmpty { remoteSyncData.backup?.syncItems.orEmpty() },
             )
 
         // Create the merged SData object
@@ -873,3 +917,7 @@ object SyncYomiSyncService {
         return mergedSources
     }
 }
+
+private const val SYNC_APP_NAME = "Suwayomi"
+
+private val RETRY_DELAYS = listOf(5.seconds, 20.seconds)

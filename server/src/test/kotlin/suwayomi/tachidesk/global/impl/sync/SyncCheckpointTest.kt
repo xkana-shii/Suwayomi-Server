@@ -45,6 +45,8 @@ class SyncCheckpointTest : ApplicationTest() {
     private lateinit var server: HttpServer
     private var mergeAnswer: Backup = Backup(emptyList())
     private val events = mutableListOf<String>()
+    private val deletionBodies = mutableListOf<String>()
+    private val appNames = mutableListOf<String?>()
 
     @BeforeEach
     fun setUp() {
@@ -57,10 +59,14 @@ class SyncCheckpointTest : ApplicationTest() {
                     }.value
             }
         events.clear()
+        deletionBodies.clear()
+        appNames.clear()
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
-            exchange.requestBody.readAllBytes()
+            val requestBody = exchange.requestBody.readAllBytes()
             val path = exchange.requestURI.path
+            appNames += exchange.requestHeaders.getFirst("X-App-Name")
+            if (path == "/api/sync/v2/deletions") deletionBodies += requestBody.decodeToString()
             val body =
                 when (path) {
                     "/api/sync/v2/merge" -> {
@@ -127,5 +133,19 @@ class SyncCheckpointTest : ApplicationTest() {
             assertEquals(42L, SyncYomiSyncService.syncCursor(userId))
             val restored = transaction { MangaTable.selectAll().where { MangaTable.url eq "/sync-ok" }.count() }
             assertEquals(1, restored)
+        }
+
+    @Test
+    fun `chapter deletions use the items shape and the legacy list, and are cleared once accepted`() =
+        runTest {
+            SyncYomiSyncService.recordChapterListChange(removedKeys = listOf("1|/m|/c"), addedKeys = emptyList())
+
+            SyncManager.ensureSync(userId)
+
+            val body = deletionBodies.single()
+            assertTrue(body.contains("\"items\":[{\"kind\":\"chapter\",\"key\":\"1|/m|/c\"}]"), body)
+            assertTrue(body.contains("\"deletedChapters\":[\"1|/m|/c\"]"), body)
+            assertEquals(emptySet(), SyncYomiSyncService.pendingDeletedChapters(userId))
+            assertTrue(appNames.all { it == "Suwayomi" }, appNames.toString())
         }
 }
