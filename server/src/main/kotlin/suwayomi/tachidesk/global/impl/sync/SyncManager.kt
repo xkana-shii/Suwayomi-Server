@@ -74,6 +74,7 @@ object SyncManager {
 
     // bump to force one full converging sync after a change to how versions are maintained
     private const val PREF_SYNC_SCHEMA = "sync_schema"
+    private const val PREF_DATABASE_ID = "database_id"
     private const val SYNC_SCHEMA = 1
 
     private val syncPreferences = Injekt.get<Application>().getSharedPreferences("sync", Context.MODE_PRIVATE)
@@ -314,6 +315,7 @@ object SyncManager {
                 )
 
             setLastSyncState(userId, SyncState.CreatingBackup(startInstant))
+            resetProgressIfDatabaseChanged(userId)
             val converge = syncPreferences.getInt("${PREF_SYNC_SCHEMA}_$userId", 0) < SYNC_SCHEMA
             val syncMode = if (converge) SyncRestoreMode.CONVERGE else SyncRestoreMode.ADOPT
             val full = converge || SyncYomiSyncService.needsFullSync(userId)
@@ -560,6 +562,46 @@ object SyncManager {
             }
         }
     }
+
+    /**
+     * The sync cursor lives in the preferences, outside of the database. A database that was replaced or
+     * emptied would otherwise keep asking for the changes since the old cursor, and never receive the library.
+     */
+    internal fun resetProgressIfDatabaseChanged(userId: Int) {
+        val databaseId = SyncDatabaseIdentity.current()
+        val key = "${PREF_DATABASE_ID}_$userId"
+        val known = syncPreferences.getString(key, null)
+        val replaced =
+            if (known != null) {
+                known != databaseId
+            } else {
+                // nothing recorded yet (state from before this check): a cursor without any library entry
+                // can only belong to a database that was emptied or replaced
+                SyncYomiSyncService.syncCursor(userId) > 0L && !hasLibraryEntries(userId)
+            }
+
+        if (replaced) {
+            logger.info { "The database changed since the last sync of user $userId: syncing the whole library again" }
+            SyncYomiSyncService.forgetSyncProgress(userId)
+            syncPreferences
+                .edit()
+                .remove("${PREF_LAST_PUSHED_AT}_$userId")
+                .remove("${PREF_SYNC_SCHEMA}_$userId")
+                .apply()
+        }
+        if (known != databaseId) {
+            syncPreferences.edit().putString(key, databaseId).apply()
+        }
+    }
+
+    private fun hasLibraryEntries(userId: Int): Boolean =
+        transaction {
+            !MangaUserTable
+                .select(MangaUserTable.manga)
+                .where { (MangaUserTable.user eq userId) and (MangaUserTable.inLibrary eq true) }
+                .limit(1)
+                .empty()
+        }
 
     private fun lastPushedAt(userId: Int): Long = syncPreferences.getLong("${PREF_LAST_PUSHED_AT}_$userId", 0L)
 

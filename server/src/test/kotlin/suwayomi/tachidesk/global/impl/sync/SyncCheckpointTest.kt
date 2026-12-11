@@ -354,4 +354,42 @@ class SyncCheckpointTest : ApplicationTest() {
             assertTrue(lastSyncState() is SyncManager.SyncState.Success, "state: ${lastSyncState()}")
             assertEquals(42L, SyncYomiSyncService.syncCursor(userId))
         }
+
+    private val syncPrefs get() = Injekt.get<Application>().getSharedPreferences("sync", Context.MODE_PRIVATE)
+
+    @Test
+    fun `a replaced database makes the next sync ask for the whole library`() =
+        runTest {
+            SyncManager.ensureSync(userId)
+            assertEquals(42L, SyncYomiSyncService.syncCursor(userId))
+
+            syncPrefs.edit().putString("database_id_$userId", "another-database").apply()
+            SyncManager.resetProgressIfDatabaseChanged(userId)
+
+            assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
+            assertTrue(SyncYomiSyncService.needsFullSync(userId))
+        }
+
+    @Test
+    fun `an old cursor without any library entry is dropped when no database was recorded`() =
+        runTest {
+            SyncManager.ensureSync(userId)
+            syncPrefs.edit().remove("database_id_$userId").apply()
+
+            SyncManager.resetProgressIfDatabaseChanged(userId)
+
+            assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
+        }
+
+    @Test
+    fun `an old cursor is kept when the library has entries`() =
+        runTest {
+            mergeAnswer = Backup(listOf(BackupManga(source = 1, url = "/kept", title = "Kept", favorite = true)))
+            SyncManager.ensureSync(userId)
+            syncPrefs.edit().remove("database_id_$userId").apply()
+
+            SyncManager.resetProgressIfDatabaseChanged(userId)
+
+            assertEquals(42L, SyncYomiSyncService.syncCursor(userId))
+        }
 }

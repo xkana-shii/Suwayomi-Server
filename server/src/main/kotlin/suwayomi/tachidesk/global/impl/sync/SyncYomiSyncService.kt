@@ -426,6 +426,16 @@ object SyncYomiSyncService {
             .trim()
             .trimEnd('/')
 
+    /** forget what was synced, so the next sync asks the server for the whole library */
+    fun forgetSyncProgress(userId: Int) {
+        syncPreferences
+            .edit()
+            .remove("${PREF_CURSOR}_$userId")
+            .remove("${PREF_FULL_REQUESTED}_$userId")
+            .remove("${PREF_LAST_FULL_SYNC}_$userId")
+            .apply()
+    }
+
     fun syncCursor(userId: Int): Long = syncPreferences.getLong("${PREF_CURSOR}_$userId", 0L)
 
     fun deviceId(userId: Int): String {
