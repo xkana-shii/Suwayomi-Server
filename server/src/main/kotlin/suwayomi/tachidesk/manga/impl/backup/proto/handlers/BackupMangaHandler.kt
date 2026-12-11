@@ -24,6 +24,7 @@ import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.inSubQuery
 import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.batchUpsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -582,8 +583,13 @@ object BackupMangaHandler {
                         }
 
                         if (syncMode == SyncRestoreMode.CONVERGE) {
-                            it[lastModifiedAt] = Clock.System.now().epochSeconds
-                            it[version] = max(manga.version, dbManga?.get(MangaUserTable.version) ?: 0) + 1
+                            // the server's copy is adopted as it is; convergeBump below makes the row win the
+                            // next upload only when the local copy adds something. Bumping every row would let
+                            // that upload undo deletions other devices make in the meantime.
+                            it[lastModifiedAt] = manga.lastModifiedAt.takeIf { value -> value > 0 }
+                                ?: dbManga?.get(MangaUserTable.lastModifiedAt)?.takeIf { value -> value > 0 }
+                                ?: Clock.System.now().epochSeconds
+                            it[version] = max(manga.version, dbManga?.get(MangaUserTable.version) ?: 0)
                         } else {
                             it[lastModifiedAt] = manga.lastModifiedAt
                             it[version] = manga.version
@@ -619,8 +625,21 @@ object BackupMangaHandler {
                 }
 
                 // update categories
+                val localOnlyCategories =
+                    if (syncMode == SyncRestoreMode.CONVERGE && dbManga != null) {
+                        CategoryManga.getMangaCategories(userId, mangaId).map { it.id }.filterNot { it in categoryIds }
+                    } else {
+                        emptyList()
+                    }
                 if (flags.includeCategories && !keepLocalManga) {
                     restoreMangaCategoryData(userId, mangaId, categoryIds, syncMode)
+                }
+
+                if (syncMode == SyncRestoreMode.CONVERGE) {
+                    val localOnlyInLibrary = dbManga?.getOrNull(MangaUserTable.inLibrary) == true && !manga.favorite
+                    if (localOnlyInLibrary || (flags.includeCategories && localOnlyCategories.isNotEmpty())) {
+                        convergeBump(userId, mangaId)
+                    }
                 }
 
                 mangaId
@@ -1022,6 +1041,17 @@ object BackupMangaHandler {
             this[ChapterUserTable.user] = userId
             this[ChapterUserTable.chapter] = chapterId
             this[ChapterUserTable.lastReadAt] = lastReadAt
+        }
+    }
+
+    /** the merged copy has local additions the server lacks: it must win the next upload */
+    private fun convergeBump(
+        userId: Int,
+        mangaId: Int,
+    ) {
+        MangaUserTable.update({ (MangaUserTable.user eq userId) and (MangaUserTable.manga eq mangaId) }) {
+            it[version] = version + 1
+            it[lastModifiedAt] = Clock.System.now().epochSeconds
         }
     }
 

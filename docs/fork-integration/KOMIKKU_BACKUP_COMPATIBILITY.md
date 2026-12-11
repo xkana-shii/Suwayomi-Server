@@ -90,10 +90,13 @@ hand-made Komikku-style backup.
   source category and manga.
 - Later delta syncs succeeded. They upload only the three kept root lists, which the server leaves unchanged (`written: 0`).
 - A manga deleted by another device (`POST /deletions` with `at`) left Suwayomi's library on the next sync.
-- **Known limitation:** the one-time CONVERGE sync after M0063 deliberately gives every merged manga
-  `version + 1` and `lastModifiedAt = now`, so that the merged copy wins the next upload. SyncYomi lets an upload win
-  against a tombstone when its `version` or `lastModifiedAt` is newer. A deletion made on another device between that
-  first sync and the next one is therefore undone by Suwayomi's next upload. Later syncs (ADOPT) are not affected.
+- **Fixed: deletions undone right after the first sync.** The one-time CONVERGE sync after M0063 used to give every
+  merged manga `version + 1` and `lastModifiedAt = now`. SyncYomi lets an upload win against a tombstone when its
+  `version` or `lastModifiedAt` is newer, so the next upload undid deletions made on other devices in the meantime.
+  CONVERGE now adopts the server's version and time, and bumps only manga whose local copy adds something the server
+  lacks: library membership, or a category link. Covered by `ConvergeRestoreTest`. Rerun against the real server on
+  fresh data: after the converge sync, another device deleted the manga, and the next Suwayomi sync uploaded only the
+  kept lists. The manga stayed deleted on the server and left Suwayomi's library.
 
 ## Not done
 
