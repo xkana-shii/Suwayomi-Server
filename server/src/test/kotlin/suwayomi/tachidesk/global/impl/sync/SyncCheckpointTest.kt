@@ -50,6 +50,9 @@ class SyncCheckpointTest : ApplicationTest() {
     private val deletionBodies = mutableListOf<String>()
     private val appNames = mutableListOf<String?>()
     private var deletionAnswer = "{}"
+    private var capabilities = """{"features":["items"]}"""
+    private var mergeStatus = 200
+    private var merges = 0
 
     @BeforeEach
     fun setUp() {
@@ -65,6 +68,9 @@ class SyncCheckpointTest : ApplicationTest() {
         deletionBodies.clear()
         appNames.clear()
         deletionAnswer = "{}"
+        capabilities = """{"features":["items"]}"""
+        mergeStatus = 200
+        merges = 0
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
             val requestBody = exchange.requestBody.readAllBytes()
@@ -74,13 +80,20 @@ class SyncCheckpointTest : ApplicationTest() {
             val body =
                 when (path) {
                     "/api/sync/v2/merge" -> {
+                        merges++
+                        if (mergeStatus != 200) {
+                            exchange.responseHeaders.add("Retry-After", "120")
+                            exchange.sendResponseHeaders(mergeStatus, -1)
+                            exchange.close()
+                            return@createContext
+                        }
                         exchange.responseHeaders.add("X-Sync-Cursor", "42")
                         exchange.responseHeaders.add("X-Sync-Changed", "true")
                         ProtoBuf.encodeToByteArray(Backup.serializer(), mergeAnswer)
                     }
 
                     "/api/sync/v2/capabilities" -> {
-                        """{"features":[]}""".toByteArray()
+                        capabilities.toByteArray()
                     }
 
                     "/api/sync/v2/deletions" -> {
@@ -255,5 +268,44 @@ class SyncCheckpointTest : ApplicationTest() {
                     ChapterUserTable.selectAll().where { ChapterUserTable.chapter eq chapterId }.single()[ChapterUserTable.lastReadAt]
                 }
             assertEquals(0L, readAt)
+        }
+
+    @Test
+    fun `a server without the items feature is not sent manga tombstones`() =
+        runTest {
+            capabilities = """{"features":[]}"""
+            SyncYomiSyncService.rememberDeletedManga(listOf("1|/kept"))
+
+            SyncManager.ensureSync(userId)
+
+            assertTrue(deletionBodies.none { it.contains("manga") }, deletionBodies.toString())
+            assertEquals(setOf("1|/kept"), SyncYomiSyncService.pendingDeletedManga(userId))
+        }
+
+    @Test
+    fun `a 429 keeps the cursor and holds further syncs until Retry-After`() =
+        runTest {
+            mergeStatus = 429
+
+            SyncManager.ensureSync(userId)
+            assertTrue(lastSyncState() is SyncManager.SyncState.Error, "state: ${lastSyncState()}")
+            assertEquals(1, merges)
+
+            mergeStatus = 200
+            SyncManager.ensureSync(userId)
+            assertEquals(1, merges)
+            assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
+        }
+
+    @Test
+    fun `a 413 fails with an explanation and keeps the cursor`() =
+        runTest {
+            mergeStatus = 413
+
+            SyncManager.ensureSync(userId)
+
+            val state = lastSyncState()
+            assertTrue(state is SyncManager.SyncState.Error && state.message.contains("413"), "state: $state")
+            assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
         }
 }

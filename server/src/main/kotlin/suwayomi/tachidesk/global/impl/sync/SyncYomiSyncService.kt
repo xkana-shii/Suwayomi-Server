@@ -119,6 +119,10 @@ object SyncYomiSyncService {
     private const val PREF_CURSOR = "sync_cursor"
     private const val PREF_FULL_REQUESTED = "full_sync_requested"
     private const val PREF_LAST_FULL_SYNC = "last_full_sync"
+    private const val PREF_V2_FEATURES = "v2_features"
+    private const val PREF_V2_PROBED_AT = "v2_probed_at"
+    private const val PREF_RETRY_NOT_BEFORE = "retry_not_before"
+    private const val ERROR_PREVIEW_LENGTH = 500
     private const val PREF_PENDING_DELETED_CATEGORIES = "pending_deleted_category_uids"
     private const val PREF_PENDING_DELETED_CHAPTERS = "pending_deleted_chapter_keys"
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
@@ -210,6 +214,12 @@ object SyncYomiSyncService {
         val host = userConfig.syncYomiHost.value(userId)
         val apiKey = userConfig.syncYomiApiKey.value(userId)
 
+        // a server that asked to be left alone (429 Retry-After) is not contacted before that time
+        val notBefore = syncPreferences.getLong("${PREF_RETRY_NOT_BEFORE}_$userId", 0L)
+        if (Clock.System.now().toEpochMilliseconds() < notBefore) {
+            throw SyncYomiException("The sync server asked to retry later (after ${Instant.fromEpochMilliseconds(notBefore)})")
+        }
+
         submitDeletedChapters(userId, host, apiKey)
 
         val pendingDeleted = pendingDeletedCategories(userId)
@@ -230,10 +240,10 @@ object SyncYomiSyncService {
                 .await()
 
         if (!response.isSuccessful) {
-            val responseBody = response.body.string()
+            val responseBody = response.use { it.body.string().take(ERROR_PREVIEW_LENGTH) }
             logger.error { "SyncError (${response.code}): $responseBody" }
             reportSyncEvent(userId, SyncEventStatus.SYNC_FAILED, "Server answered ${response.code}")
-            throw SyncYomiException("Failed to sync: ${response.code} $responseBody")
+            throw SyncYomiException(mergeFailureMessage(userId, response.code, response.headers["Retry-After"], responseBody))
         }
 
         setSyncState(SyncManager.SyncState.Downloading(startDate))
@@ -298,30 +308,78 @@ object SyncYomiSyncService {
         return lastFull == 0L || Clock.System.now() - Instant.fromEpochMilliseconds(lastFull) > fullSyncInterval
     }
 
+    @Serializable
+    private data class Capabilities(
+        val features: List<String> = emptyList(),
+    )
+
+    /** the cached probe is refreshed daily, so a server upgrade is noticed without changing the host */
     suspend fun supportsV2(userId: Int): Boolean {
         val host = userConfig.syncYomiHost.value(userId)
-        if (syncPreferences.getString("${PREF_V2_PROBED_HOST}_$userId", null) == host) {
+        val probedAt = syncPreferences.getLong("${PREF_V2_PROBED_AT}_$userId", 0L)
+        val fresh = Clock.System.now().toEpochMilliseconds() - probedAt < 24.hours.inWholeMilliseconds
+        if (fresh && syncPreferences.getString("${PREF_V2_PROBED_HOST}_$userId", null) == host) {
             return syncPreferences.getBoolean("${PREF_V2_SUPPORTED}_$userId", false)
         }
 
         val apiKey = userConfig.syncYomiApiKey.value(userId)
         val request = GET(url = "$host/api/sync/v2/capabilities", headers = baseHeaders(apiKey, userId).build())
-        val response = network.client.newCall(request).await()
-        response.close()
+        val call = network.client.newCall(request)
+        call.timeout().timeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        val (code, body) = call.await().use { it.code to if (it.isSuccessful) it.body.string() else "" }
         val supported =
-            when (response.code) {
+            when (code) {
                 HttpStatus.OK.code -> true
                 HttpStatus.NOT_FOUND.code -> false
-                else -> throw SyncYomiException("Failed to probe server capabilities: ${response.code}")
+                else -> throw SyncYomiException("Failed to probe server capabilities: $code")
+            }
+        val features =
+            try {
+                lenientJson.decodeFromString(Capabilities.serializer(), body).features.toSet()
+            } catch (_: IllegalArgumentException) {
+                emptySet()
             }
         syncPreferences
             .edit()
             .putString("${PREF_V2_PROBED_HOST}_$userId", host)
             .putBoolean("${PREF_V2_SUPPORTED}_$userId", supported)
+            .putStringSet("${PREF_V2_FEATURES}_$userId", features)
+            .putLong("${PREF_V2_PROBED_AT}_$userId", Clock.System.now().toEpochMilliseconds())
             .apply()
-        logger.info { "SyncYomi server supports protocol v2: $supported" }
+        logger.info { "SyncYomi server supports protocol v2: $supported, features: $features" }
         return supported
     }
+
+    /** whether the server listed [feature] in its capabilities (as of the last probe) */
+    internal fun hasFeature(
+        userId: Int,
+        feature: String,
+    ): Boolean = feature in syncPreferences.getStringSet("${PREF_V2_FEATURES}_$userId", emptySet()).orEmpty()
+
+    private fun mergeFailureMessage(
+        userId: Int,
+        code: Int,
+        retryAfter: String?,
+        body: String,
+    ): String =
+        when (code) {
+            413 -> {
+                "The sync server rejected the upload as too large (413). Raise its request size limit."
+            }
+
+            429 -> {
+                val wait = retryAfter?.trim()?.toLongOrNull()?.coerceIn(1, 24 * 3600) ?: 60
+                syncPreferences
+                    .edit()
+                    .putLong("${PREF_RETRY_NOT_BEFORE}_$userId", Clock.System.now().toEpochMilliseconds() + wait * 1000)
+                    .apply()
+                "The sync server is rate limiting this device (429), retrying after $wait seconds"
+            }
+
+            else -> {
+                "Failed to sync: $code $body"
+            }
+        }
 
     fun syncCursor(userId: Int): Long = syncPreferences.getLong("${PREF_CURSOR}_$userId", 0L)
 
@@ -392,7 +450,9 @@ object SyncYomiSyncService {
         apiKey: String,
     ) {
         val sent = pendingDeletedChapters(userId)
-        val manga = queue(userId).pending(userId, SyncDeletionQueue.KIND_MANGA)
+        // a server without the `items` feature ignores manga tombstones: they wait for one that reads them
+        val manga =
+            if (hasFeature(userId, "items")) queue(userId).pending(userId, SyncDeletionQueue.KIND_MANGA) else emptyMap()
         if (sent.isEmpty() && manga.isEmpty()) return
 
         // chapters first: a manga tombstone removes the row the chapter keys belong to

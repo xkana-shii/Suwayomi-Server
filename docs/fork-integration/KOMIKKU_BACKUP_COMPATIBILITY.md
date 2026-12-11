@@ -49,7 +49,10 @@ Storage: the `FORK_BACKUP_COMPAT` table, created idempotently by `ForkSchema`.
 | Incoming category tombstones (`uid:` / `name:`) remove the user's category without queuing it back | Implemented |
 | Incoming chapter tombstones | Left to the next source refresh, which owns the shared chapter list |
 | Incoming saved search, source category and settings tombstones | Not applied (no Suwayomi equivalent) |
-| Capability negotiation of `items`, multipart/resumable full sync, 413/429 handling | Missing |
+| Capabilities: the `features` list is stored and the probe is refreshed daily. Manga tombstones are only sent to servers that list `items` | Verified |
+| 429 on merge: the cursor is kept and no request is made before `Retry-After` (default 60 s, capped at 24 h) | Verified |
+| 413 on merge: fails with an explanation and keeps the cursor | Verified |
+| Multipart/resumable full sync | Missing: unmodified SyncYomi offers no such endpoint, and Komikku `origin/main` has none either |
 | Sync matches categories by uid. Two different uids are never merged, even with the same name. Only where one side has no uid does the name path (`Parent/Child`) decide. This covers the v1 merge, manga category mapping and local category removal | Verified (v1 merge); implemented (removal) |
 
 ## Not done
