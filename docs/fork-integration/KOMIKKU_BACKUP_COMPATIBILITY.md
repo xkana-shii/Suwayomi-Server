@@ -1,0 +1,52 @@
+# Komikku backup and SyncYomi compatibility
+
+Status of the backup exchange with the Komikku fork (reference: Komikku `origin/main` `e8395722`) and of the
+SyncYomi client. Statuses:
+
+- **Verified**: implemented, and covered by a test.
+- **Not runtime-verified**: implemented, but not yet exercised against a real Komikku install or SyncYomi server.
+- **Kept, not applied**: restored, stored per user and exported again. Suwayomi has no feature that uses it.
+- **Missing**: not implemented.
+
+## Backup fields
+
+| Field(s) | Status | Notes |
+|---|---|---|
+| Root 106 extension stores | Kept, not applied (Verified) | Never installs or trusts anything; it is only re-exported |
+| Root 600 saved searches, 610 feeds | Kept, not applied (Verified) | |
+| Root 602 source categories | Kept, not applied (Verified) | |
+| Root 11001 sync items | Kept, not applied (Verified) | Payload is kept as opaque bytes |
+| Root 11000 deletions | Decoded only | Not applied on restore and not produced |
+| Manga 107, 113, 114, 600, 601, 10001, 10002 | Kept, not applied (Verified) | Keyed by source + url per user |
+| Manga 602/603/800–805 custom metadata | Verified | Maps to the shared metadata overrides |
+| Manga 10000 customInfoIncluded | Verified | `true`: overrides the payload omits are cleared. `null` (older payloads): nothing is cleared. An external metadata provider mode is never cleared |
+| History 3 readDuration | Kept, not applied (Verified) | |
+| Category 905/906 dates | Kept, not applied (Verified) | Keyed by uid, or by name without one |
+| Chapter 14 bookmark color | Verified | A stated color wins, including the default. Only an absent field keeps the local color |
+
+Lists that a backup carries replace the stored ones. An empty list cannot be told apart from an absent one in
+protobuf, so an empty list keeps what was stored.
+
+Storage: the `FORK_BACKUP_COMPAT` table, created idempotently by `ForkSchema`.
+
+## SyncYomi
+
+| Item | Status |
+|---|---|
+| The cursor, v1 ETag, last full sync and acknowledged category deletions are committed only after a successful restore | Verified |
+| A restore with per-manga errors counts as failed during sync, so the same changes come back next time | Verified |
+| A failed v1 push returns no backup | Implemented |
+| Chapter deletions are sent as `items` plus legacy `deletedChapters` and cleared on 2xx | Verified |
+| Deletions are retried on network errors and 5xx; the merge is sent once | Implemented |
+| 10-minute read/write timeouts; `X-App-Name: Suwayomi`, `X-App-Version` | Verified (headers) |
+| Sync payloads carry the kept Komikku data | Implemented |
+| Manga, history and source-category tombstones; `applied` acknowledgement | Missing |
+| Persistent DB-backed deletion queues (still SharedPreferences) | Missing |
+| Capability negotiation of `items`, multipart/resumable full sync, 413/429 handling | Missing |
+| Category matching by uid/hierarchy instead of a name fallback during sync | Missing |
+
+## Not done
+
+- WebUI/API for saved searches, source categories, feeds, extension stores and merged manga.
+- Performance tests (50k manga / 500k chapters).
+- Integration tests against a real SyncYomi server and a real Komikku install. The tests use a local fake server only.
