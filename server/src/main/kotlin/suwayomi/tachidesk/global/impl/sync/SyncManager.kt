@@ -3,6 +3,7 @@ package suwayomi.tachidesk.global.impl.sync
 import android.app.Application
 import android.content.Context
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
@@ -353,10 +354,17 @@ object SyncManager {
                 return
             }
 
-            if (!result.changed) {
-                logger.debug { "Skip restore, nothing new on the server" }
+            // the server's answer is committed only once it has been applied locally
+            suspend fun complete() {
+                SyncYomiSyncService.commit(userId, result, full, startInstant)
                 markSyncSchema(userId, converge)
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
+                SyncYomiSyncService.reportOutcome(userId, success = true)
+            }
+
+            if (!result.changed) {
+                logger.debug { "Skip restore, nothing new on the server" }
+                complete()
                 return
             }
 
@@ -379,7 +387,7 @@ object SyncManager {
                 // Check if it's first sync based on lastSyncTimestamp
                 if (syncPreferences.getLong("last_sync_timestamp_$userId", 0) == 0L && !isLibraryEmpty) {
                     // It's first sync no need to restore data. (just update remote data)
-                    finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
+                    complete()
                     return
                 }
             }
@@ -402,9 +410,7 @@ object SyncManager {
             val hasSourceChanges = remoteBackup.backupSources != backup.backupSources
 
             if (!hasMangaChanges && !hasCategoryChanges && !hasSourceChanges) {
-                // update the sync timestamp
-                markSyncSchema(userId, converge)
-                finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
+                complete()
                 return
             }
 
@@ -459,14 +465,19 @@ object SyncManager {
                     restoreState == ProtoBackupImport.BackupRestoreState.Failure
             }
 
-            if (ProtoBackupImport.getRestoreState(restoreId) == ProtoBackupImport.BackupRestoreState.Success) {
-                markSyncSchema(userId, converge)
+            if (ProtoBackupImport.getRestoreState(restoreId) != ProtoBackupImport.BackupRestoreState.Success) {
+                // the cursor stays where it was, so the next sync receives the same changes again
+                finishWithError(userId, startInstant, "Restoring the synced data failed", periodic)
+                SyncYomiSyncService.reportOutcome(userId, success = false, message = "Restore failed")
+                return
             }
 
-            // update the sync timestamp
-            finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
+            complete()
+        } catch (e: CancellationException) {
+            finishWithError(userId, startInstant, "Cancelled", periodic)
+            throw e
         } catch (e: Throwable) {
-            logger.error { "Error syncing: ${e.message}" }
+            logger.error(e) { "Error syncing" }
             finishWithError(userId, startInstant, "${e::class.qualifiedName}: ${e.message}", periodic)
         }
     }

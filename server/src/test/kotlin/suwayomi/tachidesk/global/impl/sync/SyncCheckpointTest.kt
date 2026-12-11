@@ -1,0 +1,131 @@
+package suwayomi.tachidesk.global.impl.sync
+
+/*
+ * Copyright (C) Contributors to the Suwayomi project
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import android.app.Application
+import android.content.Context
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.protobuf.ProtoBuf
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.insertAndGetId
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.TestInstance
+import suwayomi.tachidesk.global.model.table.UserAccountTable
+import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
+import suwayomi.tachidesk.manga.model.table.ChapterTable
+import suwayomi.tachidesk.manga.model.table.ChapterUserTable
+import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.manga.model.table.MangaUserTable
+import suwayomi.tachidesk.server.settings.userConfig
+import suwayomi.tachidesk.server.settings.userSettings
+import suwayomi.tachidesk.test.ApplicationTest
+import suwayomi.tachidesk.test.clearTables
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import java.net.InetSocketAddress
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** A SyncYomi v2 answer is committed only after it has been restored. */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class SyncCheckpointTest : ApplicationTest() {
+    private var userId = 0
+    private lateinit var server: HttpServer
+    private var mergeAnswer: Backup = Backup(emptyList())
+    private val events = mutableListOf<String>()
+
+    @BeforeEach
+    fun setUp() {
+        userId =
+            transaction {
+                UserAccountTable
+                    .insertAndGetId {
+                        it[username] = "sync-checkpoint"
+                        it[password] = "password"
+                    }.value
+            }
+        events.clear()
+        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.requestBody.readAllBytes()
+            val path = exchange.requestURI.path
+            val body =
+                when (path) {
+                    "/api/sync/v2/merge" -> {
+                        exchange.responseHeaders.add("X-Sync-Cursor", "42")
+                        exchange.responseHeaders.add("X-Sync-Changed", "true")
+                        ProtoBuf.encodeToByteArray(Backup.serializer(), mergeAnswer)
+                    }
+
+                    "/api/sync/v2/capabilities" -> {
+                        """{"features":[]}""".toByteArray()
+                    }
+
+                    else -> {
+                        if (path == "/api/sync/event") events += path
+                        "{}".toByteArray()
+                    }
+                }
+            exchange.sendResponseHeaders(200, if (body.isEmpty()) -1 else body.size.toLong())
+            if (body.isNotEmpty()) exchange.responseBody.use { it.write(body) }
+            exchange.close()
+        }
+        server.start()
+        userSettings.set(userId, userConfig.syncYomiHost, "http://127.0.0.1:${server.address.port}")
+        userSettings.set(userId, userConfig.syncYomiApiKey, "test-key")
+        userSettings.set(userId, userConfig.syncYomiEnabled, true)
+    }
+
+    @AfterEach
+    fun tearDown() {
+        server.stop(0)
+        userSettings.resetAll(userId)
+        Injekt
+            .get<Application>()
+            .getSharedPreferences("sync", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .apply()
+        clearTables(ChapterUserTable, ChapterTable, MangaUserTable, MangaTable)
+        transaction { UserAccountTable.deleteWhere { UserAccountTable.id eq userId } }
+    }
+
+    private fun lastSyncState() = SyncManager.lastSyncState(userId).value
+
+    @Test
+    fun `a failed restore keeps the previous cursor and reports an error`() =
+        runTest {
+            // invalid memo JSON makes the manga fail to restore
+            mergeAnswer = Backup(listOf(BackupManga(source = 1, url = "/sync-broken", title = "Broken", memo = "{".toByteArray())))
+
+            SyncManager.ensureSync(userId)
+
+            assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
+            assertTrue(lastSyncState() is SyncManager.SyncState.Error, "state: ${lastSyncState()}")
+        }
+
+    @Test
+    fun `a restored answer commits the cursor`() =
+        runTest {
+            mergeAnswer = Backup(listOf(BackupManga(source = 1, url = "/sync-ok", title = "Synced", favorite = true)))
+
+            SyncManager.ensureSync(userId)
+
+            assertTrue(lastSyncState() is SyncManager.SyncState.Success, "state: ${lastSyncState()}")
+            assertEquals(42L, SyncYomiSyncService.syncCursor(userId))
+            val restored = transaction { MangaTable.selectAll().where { MangaTable.url eq "/sync-ok" }.count() }
+            assertEquals(1, restored)
+        }
+}

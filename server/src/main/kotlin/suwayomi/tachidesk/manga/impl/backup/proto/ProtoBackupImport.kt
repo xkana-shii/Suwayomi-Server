@@ -346,7 +346,8 @@ object ProtoBackupImport : ProtoBackupBase() {
             """.trimIndent()
         }
 
-        updateRestoreState(id, BackupRestoreState.Success)
+        // a sync must not commit its cursor over entries that were not applied: they are received again next time
+        updateRestoreState(id, if (syncMode.isSync && errors.isNotEmpty()) BackupRestoreState.Failure else BackupRestoreState.Success)
 
         return validationResult
     }

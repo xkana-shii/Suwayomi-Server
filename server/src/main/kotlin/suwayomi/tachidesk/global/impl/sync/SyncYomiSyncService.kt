@@ -62,10 +62,18 @@ object SyncYomiSyncService {
         val deletedChapters: List<String>,
     )
 
+    /**
+     * What the server answered. Nothing in it is committed yet: [commit] persists the cursor, the v1 ETag and the
+     * acknowledged deletions once the answer has been restored, so a failed restore is fetched again next time.
+     */
     data class SyncResult(
         val backup: Backup?,
         val changed: Boolean,
         val protocolV2: Boolean,
+        val cursor: Long? = null,
+        val fullSyncRequested: Boolean = false,
+        val sentDeletedCategories: Set<String> = emptySet(),
+        val etag: String? = null,
     )
 
     private const val DEVICE_NAME = "Suwayomi Server"
@@ -144,14 +152,13 @@ object SyncYomiSyncService {
             setSyncState(SyncManager.SyncState.Uploading(startDate))
         }
 
-        val success = pushSyncData(userId, finalSyncData, etag)
-        if (success) {
-            reportSyncEvent(userId, SyncEventStatus.SYNC_SUCCESS)
-        } else {
+        val newETag = pushSyncData(userId, finalSyncData, etag)
+        if (newETag == null) {
             reportSyncEvent(userId, SyncEventStatus.SYNC_FAILED, "Failed to push sync data")
+            return SyncResult(null, changed = false, protocolV2 = false)
         }
 
-        return SyncResult(finalSyncData.backup, changed = remoteData != null, protocolV2 = false)
+        return SyncResult(finalSyncData.backup, changed = remoteData != null, protocolV2 = false, etag = newETag)
     }
 
     // Protocol v2: the server merges; we upload what changed and restore what comes back.
@@ -208,24 +215,51 @@ object SyncYomiSyncService {
         val changed = response.headers["X-Sync-Changed"]?.toBoolean() ?: true
         val fullRequested = response.headers["X-Sync-Full-Requested"]?.toBoolean() ?: false
 
-        syncPreferences
-            .edit()
-            .putLong("${PREF_CURSOR}_$userId", cursor)
-            .putBoolean("${PREF_FULL_REQUESTED}_$userId", fullRequested)
-            .apply()
-        synchronized(pendingDeletionsLock) {
-            syncPreferences
-                .edit()
-                .putStringSet("${PREF_PENDING_DELETED_CATEGORIES}_$userId", pendingDeletedCategories(userId) - pendingDeleted)
-                .apply()
-        }
-        if (full) {
-            syncPreferences.edit().putLong("${PREF_LAST_FULL_SYNC}_$userId", startDate.toEpochMilliseconds()).apply()
-        }
         logger.debug { "SyncYomi v2 merge done: cursor=$cursor changed=$changed fullRequested=$fullRequested" }
 
-        reportSyncEvent(userId, SyncEventStatus.SYNC_SUCCESS)
-        return SyncResult(remote, changed = changed, protocolV2 = true)
+        return SyncResult(
+            remote,
+            changed = changed,
+            protocolV2 = true,
+            cursor = cursor,
+            fullSyncRequested = fullRequested,
+            sentDeletedCategories = pendingDeleted,
+        )
+    }
+
+    /** Persists what [result] acknowledged; called only after its backup was restored. */
+    internal fun commit(
+        userId: Int,
+        result: SyncResult,
+        full: Boolean,
+        startDate: Instant,
+    ) {
+        val editor = syncPreferences.edit()
+        result.etag?.let { editor.putString("last_sync_etag_$userId", it) }
+        result.cursor?.let {
+            editor.putLong("${PREF_CURSOR}_$userId", it)
+            editor.putBoolean("${PREF_FULL_REQUESTED}_$userId", result.fullSyncRequested)
+            if (full) editor.putLong("${PREF_LAST_FULL_SYNC}_$userId", startDate.toEpochMilliseconds())
+        }
+        editor.apply()
+        if (result.sentDeletedCategories.isNotEmpty()) {
+            synchronized(pendingDeletionsLock) {
+                syncPreferences
+                    .edit()
+                    .putStringSet(
+                        "${PREF_PENDING_DELETED_CATEGORIES}_$userId",
+                        pendingDeletedCategories(userId) - result.sentDeletedCategories,
+                    ).apply()
+            }
+        }
+    }
+
+    suspend fun reportOutcome(
+        userId: Int,
+        success: Boolean,
+        message: String? = null,
+    ) {
+        reportSyncEvent(userId, if (success) SyncEventStatus.SYNC_SUCCESS else SyncEventStatus.SYNC_FAILED, message)
     }
 
     // A full library is needed on the first sync, when the server asks for it, and once a day as a safety net.
@@ -417,8 +451,8 @@ object SyncYomiSyncService {
         userId: Int,
         syncData: SyncData,
         eTag: String,
-    ): Boolean {
-        val backup = syncData.backup ?: return true
+    ): String? {
+        val backup = syncData.backup ?: return eTag
 
         val host = userConfig.syncYomiHost.value(userId)
         val apiKey = userConfig.syncYomiApiKey.value(userId)
@@ -444,26 +478,17 @@ object SyncYomiSyncService {
                 body = body,
             )
 
-        val response = client.newCall(uploadRequest).await()
-
-        return if (response.isSuccessful) {
-            val newETag =
-                response.headers["ETag"]
-                    ?.takeIf { it.isNotEmpty() } ?: throw SyncYomiException("Missing ETag")
-            syncPreferences
-                .edit()
-                .putString("last_sync_etag_$userId", newETag)
-                .apply()
-            logger.debug { "SyncYomi sync completed for user $userId" }
-            true
-        } else if (response.code == HttpStatus.PRECONDITION_FAILED.code) {
-            // other clients updated remote data, will try next time
-            logger.debug { "SyncYomi sync failed with 412" }
-            false
-        } else {
-            val responseBody = response.body.string()
-            logger.error { "SyncError: $responseBody" }
-            false
+        return client.newCall(uploadRequest).await().use { response ->
+            if (response.isSuccessful) {
+                response.headers["ETag"]?.takeIf { it.isNotEmpty() } ?: throw SyncYomiException("Missing ETag")
+            } else if (response.code == HttpStatus.PRECONDITION_FAILED.code) {
+                // other clients updated remote data, will try next time
+                logger.debug { "SyncYomi sync failed with 412" }
+                null
+            } else {
+                logger.error { "SyncError (${response.code}): ${response.body.string()}" }
+                null
+            }
         }
     }
 
