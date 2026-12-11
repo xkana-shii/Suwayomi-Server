@@ -328,9 +328,30 @@ object SyncYomiSyncService {
 
         val apiKey = userConfig.syncYomiApiKey.value(userId)
         val request = GET(url = "$host/api/sync/v2/capabilities", headers = baseHeaders(apiKey, userId).build())
-        val call = network.client.newCall(request)
-        call.timeout().timeout(30, java.util.concurrent.TimeUnit.SECONDS)
-        val (code, body) = call.await().use { it.code to if (it.isSuccessful) it.body.string() else "" }
+        // the first request after a pause can be slow (a VPN tunnel or a sleeping proxy), so it is retried
+        var answer: Pair<Int, String>? = null
+        var lastError: IOException? = null
+        for (pause in listOf(0.seconds) + RETRY_DELAYS) {
+            delay(pause)
+            try {
+                val call = network.client.newCall(request)
+                call.timeout().timeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                answer = call.await().use { it.code to if (it.isSuccessful) it.body.string() else "" }
+                break
+            } catch (e: IOException) {
+                lastError = e
+                logger.warn { "Probing the sync server failed (${e.message}), retrying" }
+            }
+        }
+        if (answer == null) {
+            // a probe answer from before still describes this server better than failing the whole sync
+            if (syncPreferences.getString("${PREF_V2_PROBED_HOST}_$userId", null) == host && probedAt > 0L) {
+                logger.warn { "Using the last known capabilities of the sync server" }
+                return syncPreferences.getBoolean("${PREF_V2_SUPPORTED}_$userId", false)
+            }
+            throw SyncYomiException("The sync server did not answer (${lastError?.message}). Check the host and the connection to it.")
+        }
+        val (code, body) = answer
         val supported =
             when (code) {
                 HttpStatus.OK.code -> true

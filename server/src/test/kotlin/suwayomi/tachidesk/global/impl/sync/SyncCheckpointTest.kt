@@ -51,6 +51,7 @@ class SyncCheckpointTest : ApplicationTest() {
     private val appNames = mutableListOf<String?>()
     private var deletionAnswer = "{}"
     private var capabilities = """{"features":["items"]}"""
+    private var droppedProbes = 0
     private var mergeStatus = 200
     private var merges = 0
 
@@ -69,6 +70,7 @@ class SyncCheckpointTest : ApplicationTest() {
         appNames.clear()
         deletionAnswer = "{}"
         capabilities = """{"features":["items"]}"""
+        droppedProbes = 0
         mergeStatus = 200
         merges = 0
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -93,6 +95,11 @@ class SyncCheckpointTest : ApplicationTest() {
                     }
 
                     "/api/sync/v2/capabilities" -> {
+                        if (droppedProbes > 0) {
+                            droppedProbes--
+                            exchange.close()
+                            return@createContext
+                        }
                         capabilities.toByteArray()
                     }
 
@@ -329,6 +336,18 @@ class SyncCheckpointTest : ApplicationTest() {
         runTest {
             userSettings.set(userId, userConfig.syncYomiHost, " http://127.0.0.1:${server.address.port}/ ")
             mergeAnswer = Backup(listOf(BackupManga(source = 1, url = "/slash", title = "Slash", favorite = true)))
+
+            SyncManager.ensureSync(userId)
+
+            assertTrue(lastSyncState() is SyncManager.SyncState.Success, "state: ${lastSyncState()}")
+            assertEquals(42L, SyncYomiSyncService.syncCursor(userId))
+        }
+
+    @Test
+    fun `a dropped capabilities probe is retried instead of failing the sync`() =
+        runTest {
+            droppedProbes = 1
+            mergeAnswer = Backup(listOf(BackupManga(source = 1, url = "/retry", title = "Retry", favorite = true)))
 
             SyncManager.ensureSync(userId)
 
