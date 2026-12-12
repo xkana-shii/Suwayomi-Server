@@ -137,26 +137,14 @@ class KcefWebView {
 
     private inner class LifeSpanHandler : CefLifeSpanHandlerAdapter() {
         override fun onAfterCreated(browser: CefBrowser) {
-            val ua = System.getProperty("http.agent")
-            logger.debug { "Setting user agent $ua" }
-            val args = """
-            {
-                "userAgent": ${Json.encodeToString(ua)}
+            // the browser keeps its own user agent: an overridden one does not reach cross-origin frames or client
+            // hints, and Cloudflare's challenge loops on the difference
+            initialized = true
+            initialUrl?.let {
+                logger.info { "Late-load URL $it" }
+                browser.loadURL(it)
             }
-            """
-            browser.devToolsClient.executeDevToolsMethod("Emulation.setUserAgentOverride", args).whenComplete { res, ex ->
-                if (ex != null) {
-                    logger.error(ex) { "Failed to set user agent" }
-                } else {
-                    logger.debug { "Successfully set user agent: $res" }
-                }
-                initialized = true
-                initialUrl?.let {
-                    logger.info { "Late-load URL $it" }
-                    browser.loadURL(it)
-                }
-                initialUrl = null
-            }
+            initialUrl = null
         }
     }
 
@@ -212,7 +200,12 @@ class KcefWebView {
             httpStatusCode: Int,
         ) {
             logger.trace { "Load event: ${frame.name} - ${frame.url}" }
-            if (httpStatusCode > 0 && frame.isMain) handleLoad(frame.url, httpStatusCode)
+            if (httpStatusCode > 0 && frame.isMain) {
+                handleLoad(frame.url, httpStatusCode)
+                this@KcefWebView.browser.evaluateJavaScriptDecoded("navigator.userAgent") {
+                    it?.let(networkHelper::adoptWebViewUserAgent)
+                }
+            }
             flush()
         }
 

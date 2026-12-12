@@ -29,6 +29,8 @@ import java.net.CookiePolicy
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
+private const val WEBVIEW_USER_AGENT = "webview_user_agent"
+
 class NetworkHelper(
     context: Context,
 ) {
@@ -48,14 +50,29 @@ class NetworkHelper(
     }
     // Tachidesk <--
 
+    private val preferences = context.getSharedPreferences("network", Context.MODE_PRIVATE)
+
     private val userAgent =
         MutableStateFlow(
-            "Mozilla/5.0 (Linux; Android 10; K) " +
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36",
+            preferences.getString(WEBVIEW_USER_AGENT, null)
+                ?: (
+                    "Mozilla/5.0 (Linux; Android 10; K) " +
+                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36"
+                ),
         )
     val userAgentFlow = userAgent.asStateFlow()
 
     fun defaultUserAgentProvider(): String = userAgent.value
+
+    /**
+     * fork: sources identify themselves as the WebView does, because a Cloudflare clearance solved in it is only
+     * accepted with the same user agent. Kept across restarts, as the cookies are.
+     */
+    fun adoptWebViewUserAgent(value: String) {
+        if (value.isBlank() || value == userAgent.value) return
+        preferences.edit().putString(WEBVIEW_USER_AGENT, value).apply()
+        userAgent.value = value
+    }
 
     init {
         @OptIn(DelicateCoroutinesApi::class)
