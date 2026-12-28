@@ -1,5 +1,6 @@
 package suwayomi.tachidesk.graphql.types
 
+import com.expediagroup.graphql.generator.annotations.GraphQLDescription
 import com.expediagroup.graphql.server.extensions.getValueFromDataLoader
 import graphql.schema.DataFetchingEnvironment
 import org.jetbrains.exposed.v1.core.ResultRow
@@ -11,11 +12,14 @@ import java.util.concurrent.CompletableFuture
 class MangaUserType(
     val inLibrary: Boolean,
     val inLibraryAt: Long,
+    @GraphQLDescription("fork (Komikku port): the milliseconds of inLibraryAt, to order manga added within the same second")
+    val inLibraryAtMillis: Int,
     val mangaId: Int,
 ) : Node {
     constructor(row: ResultRow) : this(
         row[MangaUserTable.inLibrary],
         row[MangaUserTable.inLibraryAt],
+        row[MangaUserTable.inLibraryAtMillis],
         row[MangaUserTable.manga].value,
     )
 

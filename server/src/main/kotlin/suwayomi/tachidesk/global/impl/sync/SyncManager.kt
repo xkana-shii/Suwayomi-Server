@@ -930,7 +930,8 @@ object SyncManager {
                             it[MangaUserTable.manga] = localManga.id
                             it[MangaUserTable.user] = userId
                             it[MangaUserTable.inLibrary] = nonFavorite.favorite
-                            it[MangaUserTable.inLibraryAt] = nonFavorite.dateAdded
+                            it[MangaUserTable.inLibraryAt] = Math.floorDiv(nonFavorite.dateAdded, 1000L)
+                            it[MangaUserTable.inLibraryAtMillis] = Math.floorMod(nonFavorite.dateAdded, 1000L).toInt()
                             it[MangaUserTable.version] = nonFavorite.version
                             it[MangaUserTable.lastModifiedAt] = nonFavorite.lastModifiedAt
                             it[MangaUserTable.isSyncing] = true

@@ -55,7 +55,9 @@ object Library {
                     it[MangaUserTable.manga] = mangaId
                     it[MangaUserTable.user] = userId
                     it[MangaUserTable.inLibrary] = true
-                    it[MangaUserTable.inLibraryAt] = Instant.now().epochSecond
+                    val now = Instant.now()
+                    it[MangaUserTable.inLibraryAt] = now.epochSecond
+                    it[MangaUserTable.inLibraryAtMillis] = now.nano / 1_000_000
                 }
 
                 if (existingCategories.isEmpty()) {

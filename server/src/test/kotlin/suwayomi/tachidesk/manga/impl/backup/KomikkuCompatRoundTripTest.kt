@@ -348,4 +348,33 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
         assertEquals(0b00000011, KomikkuCategorySort.flagsWithSort(0b00000011, emptyMap()))
         assertEquals(null, KomikkuCategorySort.metaFromFlags(0))
     }
+
+    @Test
+    fun `the milliseconds of the date added survive a restore and an export`() =
+        runTest {
+            // three manga added within the same second: Komikku orders them by the milliseconds
+            val base = 1_700_000_000_000L
+            val input =
+                Backup(
+                    backupManga =
+                        listOf(
+                            BackupManga(source = 1, url = "/a", title = "A", favorite = true, dateAdded = base + 750),
+                            BackupManga(source = 1, url = "/b", title = "B", favorite = true, dateAdded = base + 120),
+                            BackupManga(source = 1, url = "/c", title = "C", favorite = true, dateAdded = base + 999),
+                        ),
+                )
+            ProtoBackupImport.restoreLegacy(1, gzip(ProtoBuf.encodeToByteArray(Backup.serializer(), input)).inputStream(), flags = flags)
+
+            val exported =
+                ProtoBackupExport
+                    .createBackup(1, flags)
+                    .use { stream ->
+                        val raw = (okio.Buffer().readFrom(stream) as okio.Source).gzip().buffer().readByteArray()
+                        ProtoBuf.decodeFromByteArray(Backup.serializer(), raw)
+                    }.backupManga
+                    .associate { it.url to it.dateAdded }
+            assertEquals(base + 750, exported["/a"])
+            assertEquals(base + 120, exported["/b"])
+            assertEquals(base + 999, exported["/c"])
+        }
 }

@@ -359,7 +359,9 @@ object BackupMangaHandler {
                     genre = mangaRow[MangaTable.genre]?.split(", ")?.filter { it.isNotEmpty() } ?: emptyList(),
                     status = MangaStatus.valueOf(mangaRow[MangaTable.status]).value,
                     thumbnailUrl = mangaRow[MangaTable.thumbnail_url],
-                    dateAdded = mangaRow[MangaUserTable.inLibraryAt].seconds.inWholeMilliseconds,
+                    dateAdded =
+                        mangaRow[MangaUserTable.inLibraryAt].seconds.inWholeMilliseconds +
+                            mangaRow[MangaUserTable.inLibraryAtMillis].coerceIn(0, 999),
                     viewer = mangaRow[MangaUserTable.viewer],
                     viewer_flags = mangaRow[MangaUserTable.viewerFlags],
                     chapterFlags = chapterFlags.toInt(),
@@ -586,7 +588,8 @@ object BackupMangaHandler {
                             } else {
                                 heldInLibrary || manga.favorite
                             }
-                        it[inLibraryAt] = manga.dateAdded.milliseconds.inWholeSeconds
+                        it[inLibraryAt] = Math.floorDiv(manga.dateAdded, 1000L)
+                        it[inLibraryAtMillis] = Math.floorMod(manga.dateAdded, 1000L).toInt()
 
                         // outside ADOPT a zeroed backup must not wipe stored flags
                         if (syncMode == SyncRestoreMode.ADOPT || manga.viewer != 0) it[viewer] = manga.viewer

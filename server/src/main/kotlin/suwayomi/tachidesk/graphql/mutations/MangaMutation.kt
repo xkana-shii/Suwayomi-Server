@@ -97,13 +97,17 @@ class MangaMutation {
     ) {
         transaction {
             if (patch.inLibrary != null) {
-                val now = Instant.now().epochSecond
+                val addedAt = Instant.now()
+                val now = addedAt.epochSecond
                 MangaUserTable.batchUpsert(ids, MangaUserTable.user, MangaUserTable.manga) { mangaId ->
                     this[MangaUserTable.manga] = mangaId
                     this[MangaUserTable.user] = userId
                     patch.inLibrary.also {
                         this[MangaUserTable.inLibrary] = it
-                        if (it) this[MangaUserTable.inLibraryAt] = now
+                        if (it) {
+                            this[MangaUserTable.inLibraryAt] = now
+                            this[MangaUserTable.inLibraryAtMillis] = addedAt.nano / 1_000_000
+                        }
                     }
                 }
             }

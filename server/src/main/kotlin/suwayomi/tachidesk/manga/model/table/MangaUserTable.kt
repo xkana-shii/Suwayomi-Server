@@ -20,6 +20,9 @@ object MangaUserTable : IntIdTable() {
     val inLibrary = bool("in_library").default(false)
     val inLibraryAt = long("in_library_at").default(0)
 
+    /** fork (Komikku port): the milliseconds of [inLibraryAt] (0-999), so the order of Komikku's date added is kept */
+    val inLibraryAtMillis = integer("in_library_at_millis").default(0)
+
     // Tachiyomi reader/chapter-list bitmasks, passthrough for sync
     val viewer = integer("viewer").default(0)
     val viewerFlags = integer("viewer_flags").nullable()

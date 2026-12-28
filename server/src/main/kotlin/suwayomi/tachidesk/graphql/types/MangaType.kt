@@ -52,6 +52,7 @@ class MangaType(
     val inLibrary: Boolean,
     @GraphQLDeprecated("Use user.inLibraryAt instead")
     val inLibraryAt: Long,
+    val inLibraryAtMillis: Int = 0,
 ) : Node {
     companion object {
         fun clearCacheFor(
@@ -104,6 +105,7 @@ class MangaType(
         row[MangaTable.chaptersLastFetchedAt],
         row.getOrNull(MangaUserTable.inLibrary) ?: false,
         row.getOrNull(MangaUserTable.inLibraryAt) ?: 0,
+        row.getOrNull(MangaUserTable.inLibraryAtMillis) ?: 0,
     )
 
     @GraphQLDeprecated("Use user.downloadCount instead")
@@ -197,6 +199,7 @@ class MangaType(
             mangaId = id,
             inLibrary = inLibrary,
             inLibraryAt = inLibraryAt,
+            inLibraryAtMillis = inLibraryAtMillis,
         )
 }
 

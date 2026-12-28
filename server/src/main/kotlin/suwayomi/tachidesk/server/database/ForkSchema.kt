@@ -63,6 +63,7 @@ object ForkSchema {
             Triple("MANGAUSER", "SCANLATOR_PRIORITY", "$text NULL"),
             Triple("MANGAUSER", "SCANLATOR_RANGE_RULES", "$text NULL"),
             Triple("MANGAUSER", "SMART_MERGE_OVERRIDE", "BOOLEAN NULL"),
+            Triple("MANGAUSER", "IN_LIBRARY_AT_MILLIS", "INT DEFAULT 0 NOT NULL"),
             Triple("CATEGORY", "PARENT_ID", "INT NULL"),
             Triple("CATEGORY", "TRACK_STATUS", "INT NULL"),
             Triple("CATEGORY", "HIDDEN", "BOOLEAN DEFAULT FALSE NOT NULL"),
