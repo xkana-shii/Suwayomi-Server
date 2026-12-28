@@ -340,6 +340,7 @@ object SyncManager {
                 )
 
             setLastSyncState(userId, SyncState.CreatingBackup(startInstant))
+            val chaptersBefore = SyncChapterDownloads.snapshot(userId)
             resetProgressIfDatabaseChanged(userId)
             val converge = syncPreferences.getInt("${PREF_SYNC_SCHEMA}_$userId", 0) < SYNC_SCHEMA
             val syncMode = if (converge) SyncRestoreMode.CONVERGE else SyncRestoreMode.ADOPT
@@ -391,6 +392,7 @@ object SyncManager {
                 result.backup?.deletions?.let { SyncTombstones.apply(userId, it) }
                 SyncYomiSyncService.commit(userId, result, full, startInstant)
                 markSyncSchema(userId, converge)
+                SyncChapterDownloads.apply(userId, chaptersBefore)
                 rememberSyncedSettings(userId, currentUserSettings, result.backup?.userSettings?.withoutSyncConnection())
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
                 SyncYomiSyncService.reportOutcome(userId, success = true)

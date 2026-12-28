@@ -455,7 +455,7 @@ object Chapter {
         return uniqueChapters
     }
 
-    private fun downloadNewChapters(
+    internal fun downloadNewChapters(
         userId: Int,
         mangaId: Int,
         prevLatestChapterNumber: Float,
