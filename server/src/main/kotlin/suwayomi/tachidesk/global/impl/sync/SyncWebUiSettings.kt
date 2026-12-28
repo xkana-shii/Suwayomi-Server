@@ -6,8 +6,8 @@ import kotlinx.serialization.json.Json
 import suwayomi.tachidesk.global.impl.GlobalMeta
 
 /**
- * fork: the WebUI settings that belong to the library data rather than to a screen (bookmark colours, which chapters
- * are hidden), as they are kept in the global meta. They travel in the meta of the sync backup and, like the user
+ * fork: the WebUI settings that belong to the library data rather than to a screen (the default bookmark colour, which chapters
+ * are hidden; the colour filters are shared with Komikku, see SyncKomikkuPreferences), as they are kept in the global meta. They travel in the meta of the sync backup and, like the user
  * settings, only what changed on a device since its last sync is uploaded.
  */
 internal object SyncWebUiSettings {
@@ -15,10 +15,6 @@ internal object SyncWebUiSettings {
         listOf(
             "defaultBookmarkColor",
             "rememberLastBookmarkColor",
-            "libraryBookmarkColorsIncluded",
-            "libraryBookmarkColorsExcluded",
-            "updatesBookmarkColorsIncluded",
-            "updatesBookmarkColorsExcluded",
             "hideBlacklistedChapters",
             "showMergedChapters",
         )

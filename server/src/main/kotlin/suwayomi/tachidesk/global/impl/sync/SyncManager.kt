@@ -40,6 +40,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupPreference
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupUserSettings
 import suwayomi.tachidesk.manga.impl.backup.proto.withCompat
 import suwayomi.tachidesk.manga.model.dataclass.MangaDataClass
@@ -75,6 +76,7 @@ object SyncManager {
     private const val PREF_LAST_PUSHED_AT = "last_pushed_at"
     private const val PREF_SYNCED_SETTINGS = "synced_user_settings"
     private const val PREF_SYNCED_WEBUI = "synced_webui_settings"
+    private const val PREF_SYNCED_KOMIKKU = "synced_komikku_preferences"
     private const val PREF_SERVER_IDENTITY = "server_identity"
     private const val PREF_DATABASE_ID = "database_id"
 
@@ -373,6 +375,15 @@ object SyncManager {
                             SyncWebUiSettings.deserialize(syncPreferences.getString("${PREF_SYNCED_WEBUI}_$userId", null)),
                         )
                     }.orEmpty()
+            val currentKomikku = if (backupFlags.includeUserSettings) SyncKomikkuPreferences.current(userId) else null
+            val uploadedKomikku =
+                currentKomikku
+                    ?.let {
+                        SyncKomikkuPreferences.changed(
+                            it,
+                            SyncKomikkuPreferences.deserialize(syncPreferences.getString("${PREF_SYNCED_KOMIKKU}_$userId", null)),
+                        )
+                    }.orEmpty()
             val backup =
                 Backup(
                     backupMangas,
@@ -381,7 +392,7 @@ object SyncManager {
                     uploadedWebUi,
                     null,
                     uploadedUserSettings,
-                ).withCompat(userId)
+                ).withCompat(userId).copy(backupPreferences = uploadedKomikku)
 
             val syncData =
                 SyncData(
@@ -401,6 +412,7 @@ object SyncManager {
                 return
             }
 
+            val receivedKomikku = SyncKomikkuPreferences.received(remoteBackup.backupPreferences, uploadedKomikku)
             // what another device changed in the settings is applied whether or not the library has news
             val receivedWebUi = SyncWebUiSettings.received(remoteBackup.meta, uploadedWebUi)
             if (backupFlags.includeUserSettings) {
@@ -408,6 +420,7 @@ object SyncManager {
                     BackupUserSettingsHandler.restore(userId, SyncUserSettingsDiff.received(it, uploadedUserSettings), null)
                 }
                 SyncWebUiSettings.apply(userId, receivedWebUi)
+                SyncKomikkuPreferences.apply(userId, receivedKomikku)
             }
 
             fun complete() {
@@ -415,6 +428,7 @@ object SyncManager {
                 SyncChapterDownloads.apply(userId, chaptersBefore)
                 rememberSyncedSettings(userId, currentUserSettings, remoteBackup.userSettings?.withoutSyncConnection())
                 rememberSyncedWebUi(userId, currentWebUi, receivedWebUi)
+                rememberSyncedKomikku(userId, currentKomikku, receivedKomikku)
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
             }
 
@@ -638,6 +652,7 @@ object SyncManager {
             .remove("${PREF_SYNC_SCHEMA}_$userId")
             .remove("${PREF_SYNCED_SETTINGS}_$userId")
             .remove("${PREF_SYNCED_WEBUI}_$userId")
+            .remove("${PREF_SYNCED_KOMIKKU}_$userId")
             .apply()
     }
 
@@ -689,6 +704,21 @@ object SyncManager {
             edit.remove("${PREF_SYNCED_WEBUI}_$userId")
         } else {
             edit.putString("${PREF_SYNCED_WEBUI}_$userId", SyncWebUiSettings.serialize(uploadedFrom + received))
+        }
+        edit.apply()
+    }
+
+    private fun rememberSyncedKomikku(
+        userId: Int,
+        uploadedFrom: List<BackupPreference>?,
+        received: List<BackupPreference>,
+    ) {
+        val edit = syncPreferences.edit()
+        if (uploadedFrom == null) {
+            edit.remove("${PREF_SYNCED_KOMIKKU}_$userId")
+        } else {
+            val known = SyncKomikkuPreferences.fingerprints(uploadedFrom) + SyncKomikkuPreferences.fingerprints(received)
+            edit.putString("${PREF_SYNCED_KOMIKKU}_$userId", SyncKomikkuPreferences.serialize(known))
         }
         edit.apply()
     }
