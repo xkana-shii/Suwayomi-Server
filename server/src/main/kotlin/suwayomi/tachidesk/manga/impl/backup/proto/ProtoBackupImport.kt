@@ -301,6 +301,9 @@ object ProtoBackupImport : ProtoBackupBase() {
 
             BackupGlobalMetaHandler.restore(userId, backup.meta)
 
+            // fork: the theme of a Komikku backup
+            KomikkuAppPreferences.restore(userId, backup.backupPreferences)
+
             BackupSourceHandler.restore(userId, backup.backupSources)
 
             // fork: source preferences (Mihon-compatible backupSourcePreferences)
