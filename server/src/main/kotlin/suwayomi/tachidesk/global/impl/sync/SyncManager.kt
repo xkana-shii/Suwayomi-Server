@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,6 +61,7 @@ import uy.kohesive.injekt.api.get
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.measureTime
@@ -244,6 +246,7 @@ object SyncManager {
     fun startSync(
         userId: Int,
         periodic: Boolean = false,
+        attempt: Int = 0,
     ): StartSyncResult {
         if (!userConfig.syncYomiEnabled.value(userId)) {
             return StartSyncResult.SYNC_DISABLED
@@ -260,9 +263,29 @@ object SyncManager {
             } finally {
                 userMutex.unlock()
             }
+            if (periodic) retryAfterConnectivityFailure(userId, attempt)
         }
 
         return StartSyncResult.SUCCESS
+    }
+
+    /** fork: users whose last sync failed only because the server could not be reached */
+    private val connectivityFailures: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+
+    private val retryDelays = listOf(1.minutes, 5.minutes, 15.minutes)
+
+    /** a scheduled sync that found no connection is tried again soon, not only at the next interval */
+    private fun retryAfterConnectivityFailure(
+        userId: Int,
+        attempt: Int,
+    ) {
+        if (!connectivityFailures.remove(userId)) return
+        val pause = retryDelays.getOrNull(attempt) ?: return
+        logger.info { "Sync for user $userId could not reach the server, retrying in $pause" }
+        GlobalScope.launch {
+            delay(pause)
+            startSync(userId, periodic = true, attempt = attempt + 1)
+        }
     }
 
     suspend fun ensureSync(userId: Int) {
@@ -492,6 +515,7 @@ object SyncManager {
             throw e
         } catch (e: Throwable) {
             logger.error(e) { "Error syncing" }
+            if (isConnectivityFailure(e)) connectivityFailures.add(userId) else connectivityFailures.remove(userId)
             finishWithError(userId, startInstant, "${e::class.qualifiedName}: ${e.message}", periodic)
         }
     }
@@ -847,3 +871,14 @@ object SyncManager {
         ) : SyncState(startDate)
     }
 }
+
+/** the server could not be reached (no network, DNS, refused or timed out); an answer of any kind is final */
+internal fun isConnectivityFailure(e: Throwable): Boolean =
+    generateSequence(e) { it.cause }.take(8).any {
+        it is java.net.SocketTimeoutException ||
+            it is java.net.UnknownHostException ||
+            it is java.net.ConnectException ||
+            it is java.net.NoRouteToHostException ||
+            it is java.net.SocketException ||
+            it is java.io.InterruptedIOException
+    }
