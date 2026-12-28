@@ -101,6 +101,7 @@ object BackupCategoryHandler {
             CategoryTree(backupCategories.indices.associateWith { index -> backupParentIndex(backupCategories[index]) })
         val processingOrder = backupCategories.indices.sortedBy { backupTree.depth(it) }
         val restoredIds = IntArray(backupCategories.size)
+        val keptLocal = BooleanArray(backupCategories.size)
 
         fun localParentOf(index: Int): Int? = backupTree.parentOf(index)?.let { restoredIds[it].takeIf { id -> id != 0 } }
 
@@ -131,6 +132,7 @@ object BackupCategoryHandler {
                         if (dbCategory != null) {
                             // a newer local copy (pending reorder/rename) wins the next upload
                             if (syncMode == SyncRestoreMode.ADOPT && backupCategory.version < dbCategory.version) {
+                                keptLocal[index] = true
                                 return@restoreCategory dbCategory.id
                             }
                             CategoryTable.update({ CategoryTable.id eq dbCategory.id }) {
@@ -178,12 +180,14 @@ object BackupCategoryHandler {
         val metaEntryByCategoryId =
             categoryIds
                 .zip(backupCategories)
-                .associate { (categoryId, backupCategory) ->
+                .withIndex()
+                .associate { (index, pair) ->
+                    val (categoryId, backupCategory) = pair
                     // fork (Komikku port): the sort in the flags of a backup that carries none in its meta
                     val sortFromFlags =
                         KomikkuCategorySort
                             .metaFromFlags(backupCategory.flags)
-                            ?.takeIf { KomikkuCategorySort.SORT_BY_KEY !in backupCategory.meta }
+                            ?.takeIf { !keptLocal[index] && KomikkuCategorySort.SORT_BY_KEY !in backupCategory.meta }
                             .orEmpty()
                     categoryId to (backupCategory.meta + sortFromFlags)
                 }
