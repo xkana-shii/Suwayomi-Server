@@ -78,7 +78,25 @@ data class BackupManga(
     // fork: Komikku fields Suwayomi keeps without applying them (BackupCompatStore)
     @ProtoNumber(107) var favoriteModifiedAt: Long? = null,
     @ProtoNumber(113) var nextUpdate: Long = 0,
-    @ProtoNumber(114) var legacyNextUpdate: Long = 0,
+    // 114 was the previous personal fork's next update (a varint); Komikku now writes altTitles (a list) there, and a number
+    // cannot hold two wire types, so the list wins as it does in Komikku itself
+    @ProtoNumber(114) var altTitles: List<String> = emptyList(),
+    @ProtoNumber(115) var banner: String? = null,
+    @ProtoNumber(116) var language: String? = null,
+    @ProtoNumber(117) var contentRating: Int? = null,
+    @ProtoNumber(118) var score: Int? = null,
+    @ProtoNumber(119) var readingMode: Int? = null,
+    @ProtoNumber(120) var votes: Int? = null,
+    @ProtoNumber(121) var originalLanguage: String? = null,
+    @ProtoNumber(122) var externalLinks: List<BackupExternalLink> = emptyList(),
+    @ProtoNumber(123) var trackers: Map<String, String> = emptyMap(),
+    @ProtoNumber(124) var views: Long? = null,
+    @ProtoNumber(125) var likes: Long? = null,
+    @ProtoNumber(126) var followers: Long? = null,
+    @ProtoNumber(127) var extraInfo: List<BackupExtraInfo> = emptyList(),
+    @ProtoNumber(20000) var includedLanguages: List<String> = emptyList(),
+    @ProtoNumber(20001) var customAltTitles: List<String>? = null,
+    @ProtoNumber(20002) var customScore: Int? = null,
     /** true: the custom fields are authoritative, a missing one is a cleared override; null: an older payload */
     @ProtoNumber(10000) var customInfoIncluded: Boolean? = null,
     @ProtoNumber(10001) var mergedMangaReferencesIncluded: Boolean? = null,

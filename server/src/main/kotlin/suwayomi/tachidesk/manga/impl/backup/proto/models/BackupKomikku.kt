@@ -119,6 +119,19 @@ data class BackupFlatMetadata(
     @ProtoNumber(3) var searchTitles: List<BackupSearchTitle> = emptyList(),
 )
 
+@Serializable
+data class BackupExternalLink(
+    @ProtoNumber(1) var label: String = "",
+    @ProtoNumber(2) var url: String = "",
+    @ProtoNumber(3) var language: String? = null,
+)
+
+@Serializable
+data class BackupExtraInfo(
+    @ProtoNumber(1) var label: String = "",
+    @ProtoNumber(2) var value: String = "",
+)
+
 /** the root lists Suwayomi keeps without applying them; stored per user */
 @Serializable
 data class BackupRootCompat(
@@ -134,7 +147,23 @@ data class BackupRootCompat(
 data class BackupMangaCompat(
     @ProtoNumber(107) var favoriteModifiedAt: Long? = null,
     @ProtoNumber(113) var nextUpdate: Long = 0,
-    @ProtoNumber(114) var legacyNextUpdate: Long = 0,
+    @ProtoNumber(114) var altTitles: List<String> = emptyList(),
+    @ProtoNumber(115) var banner: String? = null,
+    @ProtoNumber(116) var language: String? = null,
+    @ProtoNumber(117) var contentRating: Int? = null,
+    @ProtoNumber(118) var score: Int? = null,
+    @ProtoNumber(119) var readingMode: Int? = null,
+    @ProtoNumber(120) var votes: Int? = null,
+    @ProtoNumber(121) var originalLanguage: String? = null,
+    @ProtoNumber(122) var externalLinks: List<BackupExternalLink> = emptyList(),
+    @ProtoNumber(123) var trackers: Map<String, String> = emptyMap(),
+    @ProtoNumber(124) var views: Long? = null,
+    @ProtoNumber(125) var likes: Long? = null,
+    @ProtoNumber(126) var followers: Long? = null,
+    @ProtoNumber(127) var extraInfo: List<BackupExtraInfo> = emptyList(),
+    @ProtoNumber(20000) var includedLanguages: List<String> = emptyList(),
+    @ProtoNumber(20001) var customAltTitles: List<String>? = null,
+    @ProtoNumber(20002) var customScore: Int? = null,
     @ProtoNumber(600) var mergedEntries: List<BackupMergedEntry> = emptyList(),
     @ProtoNumber(601) var flatMetadata: BackupFlatMetadata? = null,
     @ProtoNumber(10001) var mergedMangaReferencesIncluded: Boolean? = null,
@@ -146,12 +175,52 @@ data class BackupMangaCompat(
         get() =
             favoriteModifiedAt == null &&
                 nextUpdate == 0L &&
-                legacyNextUpdate == 0L &&
+                altTitles.isEmpty() &&
+                banner == null &&
+                language == null &&
+                contentRating == null &&
+                score == null &&
+                readingMode == null &&
+                votes == null &&
+                originalLanguage == null &&
+                externalLinks.isEmpty() &&
+                trackers.isEmpty() &&
+                views == null &&
+                likes == null &&
+                followers == null &&
+                extraInfo.isEmpty() &&
+                includedLanguages.isEmpty() &&
+                customAltTitles == null &&
+                customScore == null &&
                 mergedEntries.isEmpty() &&
                 flatMetadata == null &&
                 mergedMangaReferencesIncluded == null &&
                 mergeSettings == null &&
                 readDurations.isEmpty()
+}
+
+/** the layout of [BackupMangaCompat] before Komikku's altTitles took field 114; only used to read what was stored then */
+@Serializable
+internal data class BackupMangaCompatV1(
+    @ProtoNumber(107) var favoriteModifiedAt: Long? = null,
+    @ProtoNumber(113) var nextUpdate: Long = 0,
+    @ProtoNumber(114) var legacyNextUpdate: Long = 0,
+    @ProtoNumber(600) var mergedEntries: List<BackupMergedEntry> = emptyList(),
+    @ProtoNumber(601) var flatMetadata: BackupFlatMetadata? = null,
+    @ProtoNumber(10001) var mergedMangaReferencesIncluded: Boolean? = null,
+    @ProtoNumber(10002) var mergeSettings: BackupMergeSettings? = null,
+    @ProtoNumber(1) var readDurations: Map<String, Long> = emptyMap(),
+) {
+    fun toCurrent() =
+        BackupMangaCompat(
+            favoriteModifiedAt = favoriteModifiedAt,
+            nextUpdate = nextUpdate,
+            mergedEntries = mergedEntries,
+            flatMetadata = flatMetadata,
+            mergedMangaReferencesIncluded = mergedMangaReferencesIncluded,
+            mergeSettings = mergeSettings,
+            readDurations = readDurations,
+        )
 }
 
 /** the category fields Suwayomi keeps without applying them */

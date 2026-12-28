@@ -14,19 +14,24 @@ import okio.buffer
 import okio.gzip
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.TestInstance
+import suwayomi.tachidesk.manga.impl.backup.proto.BackupCompatStore
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupExport
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupImport
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExtensionStore
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExternalLink
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExtraInfo
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupFeed
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupFlatMetadata
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupHistory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMangaCompatV1
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMergeSettings
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMergedEntry
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSavedSearch
@@ -86,7 +91,23 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
                                 history = listOf(BackupHistory("/c1", 1_700_000_000_000, readDuration = 1234)),
                                 favoriteModifiedAt = 99,
                                 nextUpdate = 5,
-                                legacyNextUpdate = 6,
+                                altTitles = listOf("Other title", "Third title"),
+                                banner = "https://example.test/banner.png",
+                                language = "en",
+                                contentRating = 2,
+                                score = 83,
+                                readingMode = 4,
+                                votes = 12,
+                                originalLanguage = "ja",
+                                externalLinks = listOf(BackupExternalLink("Site", "https://example.test", "en")),
+                                trackers = mapOf("1" to "id-1"),
+                                views = 1000L,
+                                likes = 50L,
+                                followers = 7L,
+                                extraInfo = listOf(BackupExtraInfo("Label", "Value")),
+                                includedLanguages = listOf("en", "pt"),
+                                customAltTitles = listOf("My title"),
+                                customScore = 90,
                                 mergedEntries = listOf(BackupMergedEntry(isInfoManga = true, mangaUrl = "/m", mangaSourceId = 2)),
                                 flatMetadata = BackupFlatMetadata(BackupSearchMetadata(uploader = "u", extra = "{}")),
                                 mergedMangaReferencesIncluded = true,
@@ -119,7 +140,23 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
             val inManga = input.backupManga.single()
             assertEquals(inManga.favoriteModifiedAt, manga.favoriteModifiedAt)
             assertEquals(inManga.nextUpdate, manga.nextUpdate)
-            assertEquals(inManga.legacyNextUpdate, manga.legacyNextUpdate)
+            assertEquals(inManga.altTitles, manga.altTitles)
+            assertEquals(inManga.banner, manga.banner)
+            assertEquals(inManga.language, manga.language)
+            assertEquals(inManga.contentRating, manga.contentRating)
+            assertEquals(inManga.score, manga.score)
+            assertEquals(inManga.readingMode, manga.readingMode)
+            assertEquals(inManga.votes, manga.votes)
+            assertEquals(inManga.originalLanguage, manga.originalLanguage)
+            assertEquals(inManga.externalLinks, manga.externalLinks)
+            assertEquals(inManga.trackers, manga.trackers)
+            assertEquals(inManga.views, manga.views)
+            assertEquals(inManga.likes, manga.likes)
+            assertEquals(inManga.followers, manga.followers)
+            assertEquals(inManga.extraInfo, manga.extraInfo)
+            assertEquals(inManga.includedLanguages, manga.includedLanguages)
+            assertEquals(inManga.customAltTitles, manga.customAltTitles)
+            assertEquals(inManga.customScore, manga.customScore)
             assertEquals(inManga.mergedEntries, manga.mergedEntries)
             assertEquals(inManga.flatMetadata, manga.flatMetadata)
             assertEquals(inManga.mergeSettings, manga.mergeSettings)
@@ -127,4 +164,48 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
             val cat = out.backupCategories.single { it.name == "Cat" }
             assertEquals(10L to 20L, cat.dateAdded to cat.dateModified)
         }
+
+    @Test
+    fun `an answer with Komikku's altTitles at 114 decodes, where the old next update was a number`() {
+        val komikkuSide =
+            Backup(
+                backupManga =
+                    listOf(
+                        BackupManga(source = 1, url = "/a", title = "A", favorite = true, altTitles = listOf("x", "y"), score = 7),
+                    ),
+            )
+        val decoded = ProtoBuf.decodeFromByteArray(Backup.serializer(), ProtoBuf.encodeToByteArray(Backup.serializer(), komikkuSide))
+        assertEquals(listOf("x", "y"), decoded.backupManga.single().altTitles)
+        assertEquals(7, decoded.backupManga.single().score)
+    }
+
+    @Test
+    fun `compat stored before 114 became altTitles is still read`() {
+        val old =
+            BackupMangaCompatV1(favoriteModifiedAt = 5, nextUpdate = 9, legacyNextUpdate = 77, readDurations = mapOf("/c" to 3L))
+        val stored =
+            java.util.Base64
+                .getEncoder()
+                .encodeToString(ProtoBuf.encodeToByteArray(BackupMangaCompatV1.serializer(), old))
+        val key = BackupCompatStore.mangaKey(1, "/old")
+        transaction {
+            BackupCompatTable.insert {
+                it[BackupCompatTable.user] = 1
+                it[BackupCompatTable.kind] = "manga"
+                it[BackupCompatTable.keyHash] =
+                    java.security.MessageDigest
+                        .getInstance("SHA-256")
+                        .digest(key.toByteArray())
+                        .joinToString("") { b -> "%02x".format(b) }
+                it[BackupCompatTable.payload] = stored
+            }
+        }
+
+        val read = BackupCompatStore.getManga(1, listOf(key)).getValue(key)
+
+        assertEquals(5L, read.favoriteModifiedAt)
+        assertEquals(9L, read.nextUpdate)
+        assertEquals(mapOf("/c" to 3L), read.readDurations)
+        assertEquals(emptyList<String>(), read.altTitles)
+    }
 }

@@ -8,6 +8,7 @@ package suwayomi.tachidesk.manga.impl.backup.proto
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
@@ -19,6 +20,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.upsert
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategoryCompat
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMangaCompat
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMangaCompatV1
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupRootCompat
 import suwayomi.tachidesk.manga.model.table.BackupCompatTable
 import java.security.MessageDigest
@@ -87,6 +89,8 @@ object BackupCompatStore {
         kind: String,
         keys: Collection<String>,
         serializer: KSerializer<T>,
+        /** reads what an earlier version wrote, when the current layout cannot */
+        fallback: ((String) -> T)? = null,
     ): Map<String, T> {
         if (keys.isEmpty()) return emptyMap()
         val keyByHash = keys.associateBy(::hash)
@@ -97,7 +101,16 @@ object BackupCompatStore {
                     .where {
                         (BackupCompatTable.user eq userId) and (BackupCompatTable.kind eq kind) and
                             (BackupCompatTable.keyHash inList hashes)
-                    }.map { keyByHash.getValue(it[BackupCompatTable.keyHash]) to decode(serializer, it[BackupCompatTable.payload]) }
+                    }.map {
+                        val payload = it[BackupCompatTable.payload]
+                        val value =
+                            try {
+                                decode(serializer, payload)
+                            } catch (e: SerializationException) {
+                                fallback?.invoke(payload) ?: throw e
+                            }
+                        keyByHash.getValue(it[BackupCompatTable.keyHash]) to value
+                    }
             }
         }.toMap()
     }
@@ -125,7 +138,11 @@ object BackupCompatStore {
     fun getManga(
         userId: Int,
         keys: Collection<String>,
-    ): Map<String, BackupMangaCompat> = getAll(userId, KIND_MANGA, keys, BackupMangaCompat.serializer())
+    ): Map<String, BackupMangaCompat> =
+        getAll(userId, KIND_MANGA, keys, BackupMangaCompat.serializer()) { payload ->
+            // stored before field 114 became Komikku's altTitles: the old next update there was retired by Komikku itself
+            decode(BackupMangaCompatV1.serializer(), payload).toCurrent()
+        }
 
     fun putManga(
         userId: Int,
