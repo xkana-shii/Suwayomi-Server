@@ -288,6 +288,9 @@ object ProtoBackupImport : ProtoBackupBase() {
             )
         }
 
+        // fork: the app preferences of a Komikku backup, where they have a counterpart here
+        KomikkuAppPreferences.restore(userId, backup.backupPreferences, flags, canManageSettings)
+
         val categoryMapping =
             if (flags.includeCategories) {
                 updateRestoreState(id, BackupRestoreState.RestoringCategories(restoreSettings + restoreCategories, restoreAmount))
@@ -300,9 +303,6 @@ object ProtoBackupImport : ProtoBackupBase() {
             updateRestoreState(id, BackupRestoreState.RestoringMeta(restoreSettings + restoreCategories + restoreMeta, restoreAmount))
 
             BackupGlobalMetaHandler.restore(userId, backup.meta)
-
-            // fork: the theme of a Komikku backup
-            KomikkuAppPreferences.restore(userId, backup.backupPreferences)
 
             BackupSourceHandler.restore(userId, backup.backupSources)
 

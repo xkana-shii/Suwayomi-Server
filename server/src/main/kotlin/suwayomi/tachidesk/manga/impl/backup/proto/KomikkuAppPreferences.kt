@@ -7,14 +7,30 @@ package suwayomi.tachidesk.manga.impl.backup.proto
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import suwayomi.tachidesk.global.impl.GlobalMeta
+import suwayomi.tachidesk.manga.impl.backup.BackupFlags
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupPreference
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BooleanPreferenceValue
+import suwayomi.tachidesk.manga.impl.backup.proto.models.FloatPreferenceValue
+import suwayomi.tachidesk.manga.impl.backup.proto.models.IntPreferenceValue
+import suwayomi.tachidesk.manga.impl.backup.proto.models.LongPreferenceValue
+import suwayomi.tachidesk.manga.impl.backup.proto.models.PreferenceValue
 import suwayomi.tachidesk.manga.impl.backup.proto.models.StringPreferenceValue
+import suwayomi.tachidesk.manga.impl.backup.proto.models.StringSetPreferenceValue
+import suwayomi.tachidesk.server.serverConfig
+import suwayomi.tachidesk.server.settings.set
+import suwayomi.tachidesk.server.settings.userConfig
 
 /**
- * fork: the look of the app that a Komikku backup carries, applied to the WebUI settings stored as global meta.
- * Only the theme is applied: Komikku's other app preferences have no counterpart here.
+ * fork: the app preferences a Komikku backup carries, applied to the settings that stand for them here:
+ *  - the WebUI's settings (global meta): theme, library display, reader, download clean-up. Restored with the client data.
+ *  - the user's settings: what a library update skips, whether new chapters are downloaded. Restored with the user settings.
+ *  - the server's settings: CBZ downloads, parallel sources, the update interval. Restored with the server settings, and
+ *    only for a user who may manage them.
+ * What has no counterpart here (Android-only options, the app lock, tracker logins) is left out. A value that cannot be
+ * mapped faithfully leaves the existing setting alone.
  */
 object KomikkuAppPreferences {
     private const val APP_THEME = "pref_app_theme"
@@ -55,33 +71,359 @@ object KomikkuAppPreferences {
 
     private val themeModes = mapOf("SYSTEM" to "system", "DARK" to "dark", "LIGHT" to "light")
 
-    /** the WebUI settings (global meta, with the WebUI's key prefix) a backup's preferences stand for */
-    internal fun toWebUiSettings(preferences: List<BackupPreference>): Map<String, String> {
-        val settings = mutableMapOf<String, String>()
-        preferences.forEach { preference ->
-            val value = preference.value
+    class Mapped(
+        val webUi: Map<String, String>,
+        val user: UserPatch,
+        val server: ServerPatch,
+    )
+
+    class UserPatch(
+        val excludeUnreadChapters: Boolean? = null,
+        val excludeNotStarted: Boolean? = null,
+        val excludeCompleted: Boolean? = null,
+        val autoDownloadNewChapters: Boolean? = null,
+    ) {
+        val isEmpty get() = listOf(excludeUnreadChapters, excludeNotStarted, excludeCompleted, autoDownloadNewChapters).all { it == null }
+    }
+
+    class ServerPatch(
+        val downloadAsCbz: Boolean? = null,
+        val maxSourcesInParallel: Int? = null,
+        val globalUpdateInterval: Double? = null,
+    ) {
+        val isEmpty get() = listOf(downloadAsCbz, maxSourcesInParallel, globalUpdateInterval).all { it == null }
+    }
+
+    private fun PreferenceValue.asBoolean(): Boolean? = (this as? BooleanPreferenceValue)?.value
+
+    private fun PreferenceValue.asInt(): Int? =
+        when (this) {
+            is IntPreferenceValue -> value
+            is LongPreferenceValue -> value.toInt()
+            is FloatPreferenceValue -> value.toInt()
+            else -> null
+        }
+
+    private fun PreferenceValue.asLong(): Long? =
+        when (this) {
+            is IntPreferenceValue -> value.toLong()
+            is LongPreferenceValue -> value
+            else -> null
+        }
+
+    private fun PreferenceValue.asString(): String? = (this as? StringPreferenceValue)?.value
+
+    private fun PreferenceValue.asSet(): Set<String>? = (this as? StringSetPreferenceValue)?.value
+
+    // Mihon's chapter flag bits (also used for the chapter filters of the library)
+    private const val FLAG_UNREAD_SHOWN = 0x2L
+    private const val FLAG_UNREAD_HIDDEN = 0x4L
+    private const val FLAG_DOWNLOADED_SHOWN = 0x8L
+    private const val FLAG_DOWNLOADED_HIDDEN = 0x10L
+    private const val FLAG_BOOKMARKED_SHOWN = 0x20L
+    private const val FLAG_BOOKMARKED_HIDDEN = 0x40L
+
+    /** Komikku's reading mode flag to the WebUI's reading mode and direction */
+    private fun readingMode(flag: Int): Pair<Int, Int?>? =
+        when (flag and 0x7) {
+            1 -> 0 to 0
+
+            // left to right: single page, left to right
+            2 -> 0 to 1
+
+            // right to left: single page, right to left
+            3, 5 -> 2 to null
+
+            // vertical, continuous vertical
+            4 -> 4 to null
+
+            // webtoon
+            else -> null // default / automatic follows the source
+        }
+
+    private fun pageScale(type: Int): Pair<Int, Boolean>? =
+        when (type) {
+            1, 6 -> 2 to false
+
+            // fit screen, smart fit
+            2 -> 2 to true
+
+            // stretch
+            3 -> 0 to false
+
+            // fit width
+            4 -> 1 to false
+
+            // fit height
+            5 -> 3 to false
+
+            // original size
+            else -> null
+        }
+
+    private fun readerBackground(theme: Int): Int? =
+        when (theme) {
+            0 -> 3
+
+            // white
+            1 -> 1
+
+            // black
+            2 -> 2
+
+            // gray
+            3 -> 4
+
+            // automatic
+            else -> null
+        }
+
+    private fun tapZoneLayout(mode: Int): Int? =
+        when (mode) {
+            1 -> 2
+
+            // L-shaped
+            2 -> 1
+
+            // Kindle-like
+            3 -> 0
+
+            // edge
+            4 -> 3
+
+            // right and left
+            5 -> 4
+
+            // disabled
+            else -> null // default follows the viewer
+        }
+
+    private fun invertMode(mode: String): String =
+        buildJsonObject {
+            put("vertical", mode == "VERTICAL" || mode == "BOTH")
+            put("horizontal", mode == "HORIZONTAL" || mode == "BOTH")
+        }.toString()
+
+    private fun gridLayout(mode: String): Int? =
+        when (mode) {
+            "COMPACT_GRID", "COVER_ONLY_GRID" -> 0
+            "COMFORTABLE_GRID", "COMFORTABLE_GRID_PANORAMA" -> 1
+            "LIST" -> 2
+            else -> null
+        }
+
+    private fun blendMode(mode: Int): String =
+        when (mode) {
+            1 -> "multiply"
+            2 -> "screen"
+            3 -> "overlay"
+            4 -> "lighten"
+            5 -> "darken"
+            else -> "normal"
+        }
+
+    /** the reader's colour settings of Komikku as the WebUI's custom filter, or null when the backup has none of them */
+    private fun customFilter(prefs: Map<String, PreferenceValue>): String? {
+        val keys = listOf("pref_custom_brightness_key", "pref_color_filter_key", "pref_grayscale", "pref_inverted_colors")
+        if (keys.none { it in prefs }) return null
+
+        val brightnessOn = prefs["pref_custom_brightness_key"]?.asBoolean() ?: false
+        // Komikku's brightness runs from -75 to 100 around 0, the WebUI's in percent around 100
+        val brightness = (100 + (prefs["custom_brightness_value"]?.asInt() ?: 0)).coerceIn(5, 200)
+        val colorOn = prefs["pref_color_filter_key"]?.asBoolean() ?: false
+        val argb = prefs["color_filter_value"]?.asInt() ?: 0
+        val alpha = ((argb ushr 24) and 0xFF) * 100 / 255
+
+        return buildJsonObject {
+            put(
+                "brightness",
+                buildJsonObject {
+                    put("value", brightness)
+                    put("enabled", brightnessOn)
+                },
+            )
+            put(
+                "contrast",
+                buildJsonObject {
+                    put("value", 100)
+                    put("enabled", false)
+                },
+            )
+            put(
+                "saturate",
+                buildJsonObject {
+                    put("value", 100)
+                    put("enabled", false)
+                },
+            )
+            put(
+                "hue",
+                buildJsonObject {
+                    put("value", 0)
+                    put("enabled", false)
+                },
+            )
+            put(
+                "rgba",
+                buildJsonObject {
+                    put(
+                        "value",
+                        buildJsonObject {
+                            put("red", (argb shr 16) and 0xFF)
+                            put("green", (argb shr 8) and 0xFF)
+                            put("blue", argb and 0xFF)
+                            put("alpha", alpha)
+                            put("blendMode", blendMode(prefs["color_filter_mode"]?.asInt() ?: 0))
+                        },
+                    )
+                    put("enabled", colorOn)
+                },
+            )
+            put("sepia", false)
+            put("grayscale", prefs["pref_grayscale"]?.asBoolean() ?: false)
+            put("invert", prefs["pref_inverted_colors"]?.asBoolean() ?: false)
+        }.toString()
+    }
+
+    fun map(preferences: List<BackupPreference>): Mapped {
+        val prefs = preferences.associate { it.key to it.value }
+        val web = linkedMapOf<String, String>()
+
+        fun bool(
+            key: String,
+            target: String,
+            transform: (Boolean) -> Boolean = { it },
+        ) {
+            prefs[key]?.asBoolean()?.let { web["webUI_$target"] = transform(it).toString() }
+        }
+
+        // theme
+        prefs[APP_THEME]?.asString()?.let { name -> themes[name]?.let { web["webUI_appTheme"] = it } }
+        prefs[THEME_MODE]?.asString()?.let { name -> themeModes[name]?.let { web["webUI_themeMode"] = it } }
+        bool(PURE_BLACK, "shouldUsePureBlackMode")
+
+        // library
+        prefs["pref_display_mode_library"]?.asString()?.let { name -> gridLayout(name)?.let { web["webUI_gridLayout"] = it.toString() } }
+        bool("display_download_badge", "showDownloadBadge")
+        bool("display_unread_badge", "showUnreadBadge")
+        bool("display_continue_reading_button", "showContinueReadingButton")
+        bool("auto_refresh_opened_manga", "autoRefreshOpenedManga")
+        bool("hide_hidden_categories", "showHiddenCategories")
+        bool("pref_hide_missing_chapter_indicators", "shouldInformAboutMissingChapter") { !it }
+
+        // the default chapter filters of a manga
+        prefs["default_chapter_filter_by_read"]?.asLong()?.let { flags ->
             when {
-                preference.key == APP_THEME && value is StringPreferenceValue -> {
-                    themes[value.value]?.let { settings["webUI_appTheme"] = it }
-                }
-
-                preference.key == THEME_MODE && value is StringPreferenceValue -> {
-                    themeModes[value.value]?.let { settings["webUI_themeMode"] = it }
-                }
-
-                preference.key == PURE_BLACK && value is BooleanPreferenceValue -> {
-                    settings["webUI_shouldUsePureBlackMode"] = value.value.toString()
-                }
+                flags and FLAG_UNREAD_SHOWN != 0L -> web["webUI_unread"] = "true"
+                flags and FLAG_UNREAD_HIDDEN != 0L -> web["webUI_unread"] = "false"
             }
         }
-        return settings
+        prefs["default_chapter_filter_by_downloaded"]?.asLong()?.let { flags ->
+            when {
+                flags and FLAG_DOWNLOADED_SHOWN != 0L -> web["webUI_downloaded"] = "true"
+                flags and FLAG_DOWNLOADED_HIDDEN != 0L -> web["webUI_downloaded"] = "false"
+            }
+        }
+        prefs["default_chapter_filter_by_bookmarked"]?.asLong()?.let { flags ->
+            when {
+                flags and FLAG_BOOKMARKED_SHOWN != 0L -> web["webUI_bookmarked"] = "true"
+                flags and FLAG_BOOKMARKED_HIDDEN != 0L -> web["webUI_bookmarked"] = "false"
+            }
+        }
+
+        // downloads: what gets deleted, and how far ahead chapters are downloaded
+        bool("pref_remove_after_marked_as_read_key", "deleteChaptersManuallyMarkedRead")
+        bool("pref_remove_bookmarked", "deleteChaptersWithBookmark")
+        prefs["remove_after_read_slots"]?.asInt()?.let { slots ->
+            web["webUI_deleteChaptersWhileReading"] =
+                (slots + 1).coerceIn(0, 5).toString()
+        }
+        prefs["auto_download_while_reading"]?.asInt()?.let { web["webUI_downloadAheadLimit"] = it.coerceAtLeast(0).toString() }
+
+        // reader
+        bool("pref_show_page_number_key", "shouldShowPageNumber")
+        bool("fullscreen", "shouldEnterFullscreen")
+        bool("pref_keep_screen_on_key", "shouldWakeLockScreen")
+        bool("crop_borders", "shouldCropBorders")
+        bool("skip_filtered", "shouldSkipFilteredChapters")
+        bool("skip_dupe", "shouldSkipDupChapters")
+        bool("eh_use_auto_webtoon", "shouldUseAutoWebtoonMode")
+        bool("always_show_chapter_transition", "shouldShowTransitionPage")
+        prefs["eh_preload_size"]?.asInt()?.let { web["webUI_imagePreLoadAmount"] = it.coerceIn(1, 20).toString() }
+        prefs["pref_default_reading_mode_key"]?.asInt()?.let { flag ->
+            readingMode(flag)?.let { (mode, direction) ->
+                web["webUI_readingMode"] = mode.toString()
+                direction?.let { web["webUI_readingDirection"] = it.toString() }
+            }
+        }
+        prefs["pref_image_scale_type_key"]?.asInt()?.let { type ->
+            pageScale(type)?.let { (scale, stretch) ->
+                web["webUI_pageScaleMode"] = scale.toString()
+                web["webUI_shouldStretchPage"] = stretch.toString()
+            }
+        }
+        prefs["pref_reader_theme_key"]?.asInt()?.let { theme ->
+            readerBackground(theme)?.let { web["webUI_backgroundColor"] = it.toString() }
+        }
+        (
+            prefs["reader_navigation_mode_pager"]?.asInt()?.let(::tapZoneLayout)
+                ?: prefs["reader_navigation_mode_webtoon"]?.asInt()?.let(::tapZoneLayout)
+        )?.let { web["webUI_tapZoneLayout"] = it.toString() }
+        (prefs["reader_tapping_inverted"]?.asString() ?: prefs["reader_tapping_inverted_webtoon"]?.asString())
+            ?.let { web["webUI_tapZoneInvertMode"] = invertMode(it) }
+        customFilter(prefs)?.let { web["webUI_customFilter"] = it }
+
+        // what a library update skips
+        val restrictions = prefs["library_update_manga_restriction"]?.asSet()
+        val user =
+            UserPatch(
+                excludeUnreadChapters = restrictions?.let { "manga_fully_read" in it },
+                excludeNotStarted = restrictions?.let { "manga_started" in it },
+                excludeCompleted = restrictions?.let { "manga_ongoing" in it },
+                autoDownloadNewChapters = prefs["download_new"]?.asBoolean(),
+            )
+
+        val interval = prefs["pref_library_update_interval_key"]?.asInt()
+        val server =
+            ServerPatch(
+                downloadAsCbz = prefs["save_chapter_as_cbz"]?.asBoolean(),
+                maxSourcesInParallel = prefs["download_parallel_source_limit"]?.asInt()?.takeIf { it in 1..20 },
+                // Komikku counts hours and has 0 for off; the server's smallest interval is 6 hours
+                globalUpdateInterval = interval?.takeIf { it >= 0 }?.let { if (it == 0) 0.0 else it.toDouble().coerceAtLeast(6.0) },
+            )
+
+        return Mapped(web, user, server)
     }
+
+    /** the WebUI settings (global meta, with the WebUI's key prefix) a backup's preferences stand for */
+    internal fun toWebUiSettings(preferences: List<BackupPreference>): Map<String, String> = map(preferences).webUi
 
     fun restore(
         userId: Int,
         preferences: List<BackupPreference>,
+        flags: BackupFlags,
+        canManageSettings: Boolean,
     ) {
-        val settings = toWebUiSettings(preferences)
-        if (settings.isNotEmpty()) GlobalMeta.modifyMetas(userId, settings)
+        if (preferences.isEmpty()) return
+        val mapped = map(preferences)
+
+        if (flags.includeClientData && mapped.webUi.isNotEmpty()) {
+            GlobalMeta.modifyMetas(userId, mapped.webUi)
+        }
+        if (flags.includeUserSettings && !mapped.user.isEmpty) {
+            with(mapped.user) {
+                excludeUnreadChapters?.let { userConfig.excludeUnreadChapters.set(userId, it) }
+                excludeNotStarted?.let { userConfig.excludeNotStarted.set(userId, it) }
+                excludeCompleted?.let { userConfig.excludeCompleted.set(userId, it) }
+                autoDownloadNewChapters?.let { userConfig.autoDownloadNewChapters.set(userId, it) }
+            }
+        }
+        if (flags.includeServerSettings && canManageSettings && !mapped.server.isEmpty) {
+            with(mapped.server) {
+                downloadAsCbz?.let { serverConfig.downloadAsCbz.value = it }
+                maxSourcesInParallel?.let { serverConfig.maxSourcesInParallel.value = it }
+                globalUpdateInterval?.let { serverConfig.globalUpdateInterval.value = it }
+            }
+        }
     }
 }
