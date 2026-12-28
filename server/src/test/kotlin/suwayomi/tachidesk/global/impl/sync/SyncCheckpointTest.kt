@@ -12,7 +12,6 @@ import android.content.Context
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.protobuf.ProtoBuf
-import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
@@ -23,7 +22,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.TestInstance
 import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
-import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupDeletedItem
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
@@ -132,7 +130,7 @@ class SyncCheckpointTest : ApplicationTest() {
             .edit()
             .clear()
             .apply()
-        clearTables(SyncPendingDeletionTable, ChapterUserTable, ChapterTable, MangaUserTable, MangaTable)
+        clearTables(ChapterUserTable, ChapterTable, MangaUserTable, MangaTable)
         transaction { UserAccountTable.deleteWhere { UserAccountTable.id eq userId } }
     }
 
@@ -164,163 +162,6 @@ class SyncCheckpointTest : ApplicationTest() {
         }
 
     @Test
-    fun `chapter deletions use the items shape and the legacy list, and are cleared once accepted`() =
-        runTest {
-            SyncYomiSyncService.recordChapterListChange(removedKeys = listOf("1|/m|/c"), addedKeys = emptyList())
-
-            SyncManager.ensureSync(userId)
-
-            val body = deletionBodies.single()
-            assertTrue(body.contains("\"items\":[{\"kind\":\"chapter\",\"key\":\"1|/m|/c\"}]"), body)
-            assertTrue(body.contains("\"deletedChapters\":[\"1|/m|/c\"]"), body)
-            assertEquals(emptySet(), SyncYomiSyncService.pendingDeletedChapters(userId))
-            assertTrue(appNames.all { it == "Suwayomi" }, appNames.toString())
-        }
-
-    @Test
-    fun `deletions waiting for a server are dropped when the server or the key changes`() =
-        runTest {
-            SyncManager.resetProgressIfServerChanged(userId)
-            SyncYomiSyncService.rememberDeletedManga(listOf("1|/gone"))
-
-            SyncManager.resetProgressIfServerChanged(userId)
-            assertEquals(setOf("1|/gone"), SyncYomiSyncService.pendingDeletedManga(userId))
-
-            userSettings.set(userId, userConfig.syncYomiApiKey, "another-key")
-            SyncManager.resetProgressIfServerChanged(userId)
-            assertEquals(emptySet(), SyncYomiSyncService.pendingDeletedManga(userId))
-            assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
-            userSettings.set(userId, userConfig.syncYomiApiKey, "test-key")
-        }
-
-    @Test
-    fun `manga tombstones stay pending until the server reports applying them`() =
-        runTest {
-            SyncYomiSyncService.rememberDeletedManga(listOf("1|/gone"))
-
-            deletionAnswer = """{"acknowledged":1}"""
-            SyncManager.ensureSync(userId)
-            assertTrue(deletionBodies.single().contains("\"kind\":\"manga\",\"key\":\"1|/gone\",\"at\":"), deletionBodies.single())
-            assertEquals(setOf("1|/gone"), SyncYomiSyncService.pendingDeletedManga(userId))
-
-            deletionAnswer = """{"acknowledged":1,"applied":1}"""
-            SyncManager.ensureSync(userId)
-            assertEquals(emptySet(), SyncYomiSyncService.pendingDeletedManga(userId))
-        }
-
-    @Test
-    fun `chapter keys queued by older builds in the preferences are moved to the database`() {
-        val prefs = Injekt.get<Application>().getSharedPreferences("sync", Context.MODE_PRIVATE)
-        prefs.edit().putStringSet("pending_deleted_chapter_keys_$userId", setOf("legacy")).apply()
-        SyncDeletionQueue.resetLegacyImport()
-
-        assertEquals(setOf("legacy"), SyncYomiSyncService.pendingDeletedChapters(userId))
-        assertTrue(!prefs.contains("pending_deleted_chapter_keys_$userId"))
-    }
-
-    private fun libraryManga(url: String): Int =
-        transaction {
-            val id =
-                MangaTable
-                    .insertAndGetId {
-                        it[MangaTable.url] = url
-                        it[title] = url
-                        it[sourceReference] = 1
-                    }.value
-            MangaUserTable.insertAndGetId {
-                it[manga] = id
-                it[user] = userId
-                it[inLibrary] = true
-            }
-            id
-        }
-
-    private fun inLibrary(mangaId: Int) =
-        transaction {
-            MangaUserTable
-                .selectAll()
-                .where { (MangaUserTable.manga eq mangaId) and (MangaUserTable.user eq userId) }
-                .single()[MangaUserTable.inLibrary]
-        }
-
-    @Test
-    fun `incoming tombstones remove older library entries and history of this user only`() =
-        runTest {
-            val old = libraryManga("/old")
-            val newer = libraryManga("/newer")
-            val untimed = libraryManga("/untimed")
-            val chapterId =
-                transaction {
-                    ChapterTable
-                        .insertAndGetId {
-                            it[url] = "/old/1"
-                            it[name] = "1"
-                            it[sourceOrder] = 1
-                            it[manga] = old
-                        }.value
-                        .also { chapter ->
-                            ChapterUserTable.insertAndGetId {
-                                it[ChapterUserTable.chapter] = chapter
-                                it[user] = userId
-                                it[lastReadAt] = 100
-                            }
-                        }
-                }
-            val future = System.currentTimeMillis() / 1000 + 3600
-            mergeAnswer =
-                Backup(
-                    emptyList(),
-                    deletions =
-                        listOf(
-                            BackupDeletedItem("manga", "1|/old", at = future),
-                            BackupDeletedItem("manga", "1|/newer", at = 1),
-                            BackupDeletedItem("manga", "1|/untimed"),
-                            BackupDeletedItem("history", "1|/old\u001f/old/1", at = future),
-                            BackupDeletedItem("saved_search", "s|1"),
-                        ),
-                )
-
-            SyncManager.ensureSync(userId)
-
-            assertTrue(lastSyncState() is SyncManager.SyncState.Success, "state: ${lastSyncState()}")
-            assertEquals(false, inLibrary(old))
-            assertEquals(true, inLibrary(newer))
-            assertEquals(true, inLibrary(untimed))
-            val readAt =
-                transaction {
-                    ChapterUserTable.selectAll().where { ChapterUserTable.chapter eq chapterId }.single()[ChapterUserTable.lastReadAt]
-                }
-            assertEquals(0L, readAt)
-        }
-
-    @Test
-    fun `a server without the items feature is not sent manga tombstones`() =
-        runTest {
-            capabilities = """{"features":[]}"""
-            SyncYomiSyncService.rememberDeletedManga(listOf("1|/kept"))
-
-            SyncManager.ensureSync(userId)
-
-            assertTrue(deletionBodies.none { it.contains("manga") }, deletionBodies.toString())
-            assertEquals(setOf("1|/kept"), SyncYomiSyncService.pendingDeletedManga(userId))
-        }
-
-    @Test
-    fun `a 429 keeps the cursor and holds further syncs until Retry-After`() =
-        runTest {
-            mergeStatus = 429
-
-            SyncManager.ensureSync(userId)
-            assertTrue(lastSyncState() is SyncManager.SyncState.Error, "state: ${lastSyncState()}")
-            assertEquals(1, merges)
-
-            mergeStatus = 200
-            SyncManager.ensureSync(userId)
-            assertEquals(1, merges)
-            assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
-        }
-
-    @Test
     fun `a 413 fails with an explanation and keeps the cursor`() =
         runTest {
             mergeStatus = 413
@@ -328,7 +169,7 @@ class SyncCheckpointTest : ApplicationTest() {
             SyncManager.ensureSync(userId)
 
             val state = lastSyncState()
-            assertTrue(state is SyncManager.SyncState.Error && state.message.contains("413"), "state: $state")
+            assertTrue(state is SyncManager.SyncState.Error && state.message.contains("larger than the server"), "state: $state")
             assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
         }
 
@@ -341,7 +182,7 @@ class SyncCheckpointTest : ApplicationTest() {
 
             val state = lastSyncState()
             assertTrue(
-                state is SyncManager.SyncState.Error && state.message.contains("405") && state.message.contains("/api/sync/v2/merge"),
+                state is SyncManager.SyncState.Error && state.message.contains("405"),
                 "state: $state",
             )
             assertEquals(0L, SyncYomiSyncService.syncCursor(userId))

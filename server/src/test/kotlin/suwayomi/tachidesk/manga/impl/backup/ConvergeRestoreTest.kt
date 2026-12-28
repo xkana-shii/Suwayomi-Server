@@ -69,7 +69,7 @@ class ConvergeRestoreTest : ApplicationTest() {
         }
 
     @Test
-    fun `a manga the server already has adopts its version and time`() {
+    fun `a manga held in the library wins the next upload with the higher version`() {
         restore(
             BackupManga(source = 1, url = "/same", title = "Same", favorite = true, version = 3, lastModifiedAt = 1000),
             SyncRestoreMode.NONE,
@@ -81,8 +81,7 @@ class ConvergeRestoreTest : ApplicationTest() {
         )
 
         val row = userRow("/same")
-        assertEquals(7L, row[MangaUserTable.version])
-        assertEquals(2000L, row[MangaUserTable.lastModifiedAt])
+        assertEquals(8L, row[MangaUserTable.version])
     }
 
     @Test

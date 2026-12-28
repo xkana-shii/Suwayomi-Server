@@ -53,15 +53,6 @@ data class BackupSourceCategory(
     @ProtoNumber(603) var lastModifiedAt: Long = 0,
 )
 
-/** an explicit SyncYomi v2 tombstone (root field 11000) */
-@Serializable
-data class BackupDeletedItem(
-    @ProtoNumber(1) val kind: String = "",
-    @ProtoNumber(2) val key: String = "",
-    @ProtoNumber(3) val seq: Long = 0,
-    @ProtoNumber(4) val at: Long = 0,
-)
-
 /** a client-defined SyncYomi item (root field 11001); the payload is opaque to the server */
 @Serializable
 class BackupSyncItem(

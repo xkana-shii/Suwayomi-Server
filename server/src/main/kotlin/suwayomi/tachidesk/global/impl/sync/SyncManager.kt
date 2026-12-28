@@ -19,7 +19,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.innerJoin
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -76,10 +75,10 @@ object SyncManager {
     private const val PREF_LAST_PUSHED_AT = "last_pushed_at"
     private const val PREF_SYNCED_SETTINGS = "synced_user_settings"
     private const val PREF_SERVER_IDENTITY = "server_identity"
+    private const val PREF_DATABASE_ID = "database_id"
 
     // bump to force one full converging sync after a change to how versions are maintained
     private const val PREF_SYNC_SCHEMA = "sync_schema"
-    private const val PREF_DATABASE_ID = "database_id"
     private const val SYNC_SCHEMA = 1
 
     private val syncPreferences = Injekt.get<Application>().getSharedPreferences("sync", Context.MODE_PRIVATE)
@@ -278,6 +277,7 @@ object SyncManager {
     private val retryDelays = listOf(1.minutes, 5.minutes, 15.minutes)
 
     /** a scheduled sync that found no connection is tried again soon, not only at the next interval */
+    @OptIn(DelicateCoroutinesApi::class)
     private fun retryAfterConnectivityFailure(
         userId: Int,
         attempt: Int,
@@ -377,6 +377,7 @@ object SyncManager {
                     backup = backup,
                 )
 
+            val progressBefore = SyncYomiSyncService.progressSnapshot(userId)
             val result =
                 SyncYomiSyncService.doSync(userId, syncData, full, startInstant) {
                     setLastSyncState(userId, it)
@@ -389,18 +390,14 @@ object SyncManager {
                 return
             }
 
-            // the server's answer is committed only once it has been applied locally
-            suspend fun complete() {
-                result.backup?.deletions?.let { SyncTombstones.apply(userId, it) }
-                SyncYomiSyncService.commit(userId, result, full, startInstant)
+            fun complete() {
                 markSyncSchema(userId, converge)
                 SyncChapterDownloads.apply(userId, chaptersBefore)
-                rememberSyncedSettings(userId, currentUserSettings, result.backup?.userSettings?.withoutSyncConnection())
+                rememberSyncedSettings(userId, currentUserSettings, remoteBackup.userSettings?.withoutSyncConnection())
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
-                SyncYomiSyncService.reportOutcome(userId, success = true)
             }
 
-            if (!result.changed) {
+            if (!result.changed && remoteBackup.deletions.isEmpty()) {
                 logger.debug { "Skip restore, nothing new on the server" }
                 complete()
                 return
@@ -430,6 +427,8 @@ object SyncManager {
                 }
             }
 
+            applyDeletions(userId, deletionPlan(remoteBackup.deletions), backupFlags)
+
             val (filteredFavorites, nonFavorites) =
                 filterFavoritesAndNonFavorites(userId, remoteBackup, restoreAll = converge)
             updateNonFavorites(userId, nonFavorites)
@@ -453,47 +452,14 @@ object SyncManager {
             }
 
             if (userConfig.syncDataCategories.value(userId)) {
-                val merged = newSyncData.backupCategories
-                val mergedPaths = CategoryIdentity.paths(merged)
-                val allLocal = Category.getCategoryList(userId)
-                val localPaths =
-                    CategoryIdentity.paths(
-                        allLocal.associate { it.id to it.name },
-                        allLocal.associate { it.id to it.parentId },
-                    )
-                val localCategories = allLocal.filterNot { it.isDefaultCategory } // Exclude system category
-                // kept when the merge has it: same uid, or the same name path where a uid is missing
+                val mergedUids = newSyncData.backupCategories.map { it.uid }.toSet()
+                val mergedNames = newSyncData.backupCategories.map { it.name }.toSet()
+                val localCategories = Category.getCategoryList(userId).filterNot { it.isDefaultCategory } // Exclude system category
                 val categoriesToDelete =
-                    localCategories.filter { local ->
-                        merged.none {
-                            CategoryIdentity.sameCategory(local.uid, localPaths.getValue(local.id), it.uid, mergedPaths.getValue(it))
-                        }
+                    localCategories.filter {
+                        it.uid !in mergedUids && it.name !in mergedNames
                     }
-                if (categoriesToDelete.isNotEmpty()) {
-                    transaction {
-                        // the cascade delete of the category links must not bump the manga versions
-                        val categoryIds = categoriesToDelete.map { it.id }
-                        val mangaIds =
-                            CategoryMangaTable
-                                .select(CategoryMangaTable.manga)
-                                .where {
-                                    (CategoryMangaTable.category inList categoryIds) and
-                                        (CategoryMangaTable.user eq userId)
-                                }.map { it[CategoryMangaTable.manga].value }
-                        MangaUserTable.update({
-                            (MangaUserTable.manga inList mangaIds) and (MangaUserTable.user eq userId)
-                        }) {
-                            it[MangaUserTable.isSyncing] = true
-                        }
-                        // normalizeCategories rewrites sort_order; the survivors must not out-version the server
-                        CategoryTable.update({ CategoryTable.user eq userId }) {
-                            it[CategoryTable.isSyncing] = true
-                        }
-                        categoriesToDelete.forEach {
-                            Category.removeCategory(userId, it.id)
-                        }
-                    }
-                }
+                removeCategories(userId, categoriesToDelete.map { it.id }, CategoryDeletion.REMEMBER_FOR_SERVER)
             }
 
             val restoreId =
@@ -513,9 +479,9 @@ object SyncManager {
             }
 
             if (ProtoBackupImport.getRestoreState(restoreId) != ProtoBackupImport.BackupRestoreState.Success) {
-                // the cursor stays where it was, so the next sync receives the same changes again
+                // the cursor goes back to where it was, so the next sync receives the same changes again
+                progressBefore.restore()
                 finishWithError(userId, startInstant, "Restoring the synced data failed", periodic)
-                SyncYomiSyncService.reportOutcome(userId, success = false, message = "Restore failed")
                 return
             }
 
@@ -598,7 +564,7 @@ object SyncManager {
     }
 
     /**
-     * The sync cursor lives in the preferences, outside of the database. A database that was replaced or
+     * fork: the sync cursor lives in the preferences, outside of the database. A database that was replaced or
      * emptied would otherwise keep asking for the changes since the old cursor, and never receive the library.
      */
     internal fun resetProgressIfDatabaseChanged(userId: Int) {
@@ -616,13 +582,7 @@ object SyncManager {
 
         if (replaced) {
             logger.info { "The database changed since the last sync of user $userId: syncing the whole library again" }
-            SyncYomiSyncService.forgetSyncProgress(userId)
-            syncPreferences
-                .edit()
-                .remove("${PREF_LAST_PUSHED_AT}_$userId")
-                .remove("${PREF_SYNC_SCHEMA}_$userId")
-                .remove("${PREF_SYNCED_SETTINGS}_$userId")
-                .apply()
+            forgetProgress(userId)
         }
         if (known != databaseId) {
             syncPreferences.edit().putString(key, databaseId).apply()
@@ -630,9 +590,9 @@ object SyncManager {
     }
 
     /**
-     * fork (Komikku port): the cursor, the deletions waiting to be sent and what was last synced belong to one server and
-     * account. When the host or the API key changes they would be sent to, or measured against, a server that has never
-     * seen them, so the next sync starts over.
+     * fork: the cursor, the deletions waiting to be sent and what was last synced belong to one server and account.
+     * When the host or the API key changes they would be sent to, or measured against, a server that has never seen
+     * them, so the next sync starts over.
      */
     internal fun resetProgressIfServerChanged(userId: Int) {
         val key = "${PREF_SERVER_IDENTITY}_$userId"
@@ -643,16 +603,20 @@ object SyncManager {
             logger.info {
                 "The sync server of user $userId changed: dropping the deletions waiting for the old one and syncing everything again"
             }
-            SyncDeletionQueue.clear(userId)
-            SyncYomiSyncService.forgetSyncProgress(userId)
-            syncPreferences
-                .edit()
-                .remove("${PREF_LAST_PUSHED_AT}_$userId")
-                .remove("${PREF_SYNC_SCHEMA}_$userId")
-                .remove("${PREF_SYNCED_SETTINGS}_$userId")
-                .apply()
+            SyncYomiSyncService.forgetPendingDeletions(userId)
+            forgetProgress(userId)
         }
         syncPreferences.edit().putString(key, identity).apply()
+    }
+
+    private fun forgetProgress(userId: Int) {
+        SyncYomiSyncService.forgetSyncProgress(userId)
+        syncPreferences
+            .edit()
+            .remove("${PREF_LAST_PUSHED_AT}_$userId")
+            .remove("${PREF_SYNC_SCHEMA}_$userId")
+            .remove("${PREF_SYNCED_SETTINGS}_$userId")
+            .apply()
     }
 
     /** only a hash of the key is kept */

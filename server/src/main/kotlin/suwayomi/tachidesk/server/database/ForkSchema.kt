@@ -12,7 +12,6 @@ import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.global.impl.sync.SyncDatabaseIdentityTable
-import suwayomi.tachidesk.global.impl.sync.SyncPendingDeletionTable
 import suwayomi.tachidesk.manga.impl.chapter.ChapterBlacklist
 import suwayomi.tachidesk.manga.impl.chapter.ChapterVisibilityService
 import suwayomi.tachidesk.manga.impl.chapter.ScanlatorSettings
@@ -38,7 +37,7 @@ object ForkSchema {
         transaction {
             ensureKomikkuPortColumns()
             ensureChapterUserFillermark()
-            SchemaUtils.create(BackupCompatTable, SyncPendingDeletionTable, SyncDatabaseIdentityTable)
+            SchemaUtils.create(BackupCompatTable, SyncDatabaseIdentityTable)
         }
         // separate transactions: the blacklist entries are committed before the fillermark data is removed, so an
         // interrupted start resumes where it stopped

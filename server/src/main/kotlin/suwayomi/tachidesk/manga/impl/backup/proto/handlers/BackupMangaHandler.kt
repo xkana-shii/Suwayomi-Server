@@ -346,7 +346,7 @@ object BackupMangaHandler {
                     artist = mangaRow[MangaTable.artist],
                     author = mangaRow[MangaTable.author],
                     description = mangaRow[MangaTable.description],
-                    genre = mangaRow[MangaTable.genre]?.split(", ") ?: emptyList(),
+                    genre = mangaRow[MangaTable.genre]?.split(", ")?.filter { it.isNotEmpty() } ?: emptyList(),
                     status = MangaStatus.valueOf(mangaRow[MangaTable.status]).value,
                     thumbnailUrl = mangaRow[MangaTable.thumbnail_url],
                     dateAdded = mangaRow[MangaUserTable.inLibraryAt].seconds.inWholeMilliseconds,
@@ -504,7 +504,9 @@ object BackupMangaHandler {
         val restoreMode = if (dbManga != null) RestoreMode.EXISTING else RestoreMode.NEW
         // a newer local copy wins the next upload; categories and tracking are part of the manga's version
         val keepLocalManga =
-            syncMode == SyncRestoreMode.ADOPT && dbManga != null && manga.version < dbManga[MangaUserTable.version]
+            syncMode == SyncRestoreMode.ADOPT && manga.version < (dbManga?.getOrNull(MangaUserTable.version) ?: 0)
+        val heldInLibrary = dbManga?.getOrNull(MangaUserTable.inLibrary) == true
+        val winsNextUpload = syncMode == SyncRestoreMode.CONVERGE && heldInLibrary
         val coverChanged =
             dbManga == null ||
                 (!keepLocalManga && manga.thumbnailUrl != null && manga.thumbnailUrl != dbManga[MangaTable.thumbnail_url])
@@ -530,7 +532,7 @@ object BackupMangaHandler {
 
                                 it[sourceReference] = manga.source
 
-                                it[initialized] = manga.description != null
+                                it[initialized] = manga.isInitialized(syncMode)
 
                                 it[memo] = Json.decodeFromString<JsonObject>(manga.memo.decodeToString())
                             }.value
@@ -552,7 +554,7 @@ object BackupMangaHandler {
                             }
                             it[updateStrategy] = manga.updateStrategy.name
 
-                            it[initialized] = dbManga[initialized] || manga.description != null
+                            it[initialized] = manga.isInitialized(syncMode, dbManga[initialized])
 
                             it[memo] = Json.decodeFromString<JsonObject>(manga.memo.decodeToString())
                         }
@@ -569,7 +571,7 @@ object BackupMangaHandler {
                             if (syncMode == SyncRestoreMode.ADOPT) {
                                 manga.favorite
                             } else {
-                                dbManga?.get(MangaUserTable.inLibrary) == true || manga.favorite
+                                heldInLibrary || manga.favorite
                             }
                         it[inLibraryAt] = manga.dateAdded.milliseconds.inWholeSeconds
 
@@ -582,14 +584,9 @@ object BackupMangaHandler {
                             it[chapterFlags] = manga.chapterFlags
                         }
 
-                        if (syncMode == SyncRestoreMode.CONVERGE) {
-                            // the server's copy is adopted as it is; convergeBump below makes the row win the
-                            // next upload only when the local copy adds something. Bumping every row would let
-                            // that upload undo deletions other devices make in the meantime.
-                            it[lastModifiedAt] = manga.lastModifiedAt.takeIf { value -> value > 0 }
-                                ?: dbManga?.get(MangaUserTable.lastModifiedAt)?.takeIf { value -> value > 0 }
-                                ?: Clock.System.now().epochSeconds
-                            it[version] = max(manga.version, dbManga?.get(MangaUserTable.version) ?: 0)
+                        if (winsNextUpload) {
+                            it[lastModifiedAt] = Clock.System.now().epochSeconds
+                            it[version] = max(manga.version, dbManga?.getOrNull(MangaUserTable.version) ?: 0) + 1
                         } else {
                             it[lastModifiedAt] = manga.lastModifiedAt
                             it[version] = manga.version
@@ -625,21 +622,8 @@ object BackupMangaHandler {
                 }
 
                 // update categories
-                val localOnlyCategories =
-                    if (syncMode == SyncRestoreMode.CONVERGE && dbManga != null) {
-                        CategoryManga.getMangaCategories(userId, mangaId).map { it.id }.filterNot { it in categoryIds }
-                    } else {
-                        emptyList()
-                    }
                 if (flags.includeCategories && !keepLocalManga) {
                     restoreMangaCategoryData(userId, mangaId, categoryIds, syncMode)
-                }
-
-                if (syncMode == SyncRestoreMode.CONVERGE) {
-                    val localOnlyInLibrary = dbManga?.getOrNull(MangaUserTable.inLibrary) == true && !manga.favorite
-                    if (localOnlyInLibrary || (flags.includeCategories && localOnlyCategories.isNotEmpty())) {
-                        convergeBump(userId, mangaId)
-                    }
                 }
 
                 mangaId
@@ -819,6 +803,11 @@ object BackupMangaHandler {
         return backupColor ?: localColor ?: BookmarkColor.DEFAULT
     }
 
+    private fun BackupManga.isInitialized(
+        syncMode: SyncRestoreMode,
+        heldInitialized: Boolean = false,
+    ): Boolean = heldInitialized || initialized || (!syncMode.isSync && description != null)
+
     private fun getMangaChapterToRestoreInfo(
         mangaId: Int,
         restoreMode: RestoreMode,
@@ -960,7 +949,8 @@ object BackupMangaHandler {
                             .coerceAtLeast(userData?.get(ChapterUserTable.lastReadAt) ?: 0)
                 }
 
-                when (syncMode) {
+                val hasNothingToMerge = userData == null && syncMode == SyncRestoreMode.CONVERGE
+                when (if (hasNothingToMerge) SyncRestoreMode.ADOPT else syncMode) {
                     SyncRestoreMode.ADOPT -> {
                         this[ChapterUserTable.lastModifiedAt] = backupChapter.lastModifiedAt
                         this[ChapterUserTable.version] = backupChapter.version
@@ -1041,17 +1031,6 @@ object BackupMangaHandler {
             this[ChapterUserTable.user] = userId
             this[ChapterUserTable.chapter] = chapterId
             this[ChapterUserTable.lastReadAt] = lastReadAt
-        }
-    }
-
-    /** the merged copy has local additions the server lacks: it must win the next upload */
-    private fun convergeBump(
-        userId: Int,
-        mangaId: Int,
-    ) {
-        MangaUserTable.update({ (MangaUserTable.user eq userId) and (MangaUserTable.manga eq mangaId) }) {
-            it[version] = version + 1
-            it[lastModifiedAt] = Clock.System.now().epochSeconds
         }
     }
 

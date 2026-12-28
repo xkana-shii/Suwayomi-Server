@@ -25,8 +25,8 @@ data class Backup(
     @ProtoNumber(600) var backupSavedSearches: List<BackupSavedSearch> = emptyList(),
     @ProtoNumber(602) var backupSourceCategories: List<BackupSourceCategory> = emptyList(),
     @ProtoNumber(610) var backupFeeds: List<BackupFeed> = emptyList(),
-    // SyncYomi's root band: explicit tombstones and client-defined items
     @ProtoNumber(11000) var deletions: List<BackupDeletedItem> = emptyList(),
+    // fork: client-defined SyncYomi items
     @ProtoNumber(11001) var syncItems: List<BackupSyncItem> = emptyList(),
 ) {
     fun getSourceMap(): Map<Long, String> =
