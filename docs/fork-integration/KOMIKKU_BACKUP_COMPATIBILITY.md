@@ -38,7 +38,7 @@ Storage: the `FORK_BACKUP_COMPAT` table, created idempotently by `ForkSchema`.
 | A failed v1 push returns no backup | Implemented |
 | Chapter deletions are sent as `items` plus legacy `deletedChapters` and cleared on 2xx | Verified |
 | Deletions are retried on network errors and 5xx; the merge is sent once | Implemented |
-| 30-minute read and 5-minute write timeout for the merge (the server merges the whole library before it answers), 5/1-minute elsewhere; the merge is not sent again once the server has received it; `X-App-Name: Suwayomi`, `X-App-Version` | Verified (headers) |
+| 30-minute read and 5-minute write timeout for the merge (the server merges the whole library before it answers), 5/1-minute elsewhere; the merge is not sent again once the server has received it; a full sync is sent in the parts the server suggests when its capabilities offer `parts` (SyncYomi protocol v2, "Full sync in parts"), each part judged against the cursor held before the run, the smallest returned cursor kept; `X-App-Name: Suwayomi`, `X-App-Version` | Verified (headers) |
 | Sync payloads carry the kept Komikku data | Implemented |
 | Manga tombstones from "clear database" (with time `at`), cleared only when `applied` covers every item | Verified |
 | Pending deletions are stored in `FORK_SYNC_PENDING_DELETION`; queues of older builds are moved over from the preferences | Verified |

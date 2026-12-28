@@ -41,6 +41,7 @@ class SyncTransferTest : ApplicationTest() {
 
     @BeforeEach
     fun setUp() {
+        partRequests.clear()
         userId =
             transaction {
                 UserAccountTable
@@ -176,4 +177,155 @@ class SyncTransferTest : ApplicationTest() {
         assertEquals("while waiting for the server to answer", where)
         assertEquals(SyncStage.FAILED, SyncProgress.current(userId)!!.stage)
     }
+
+    private class PartRequest(
+        val part: String?,
+        val cursor: String?,
+        val full: String?,
+        val body: Backup,
+    )
+
+    private val partRequests = java.util.Collections.synchronizedList(mutableListOf<PartRequest>())
+
+    /** a v2 server that offers [parts] parts; [cursorOf] is the cursor each part answers with, [fail] makes one part fail */
+    private fun servePartially(
+        parts: Int,
+        cursorOf: (Int) -> Long = { 10L - it },
+        echo: Boolean = true,
+        fail: (Int) -> Boolean = { false },
+    ) {
+        val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        http.createContext("/") { exchange ->
+            exchange.requestBody.readAllBytes()
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        http.createContext("/api/sync/v2/capabilities") { exchange ->
+            val body = """{"version":2,"features":["parts","items"],"fullSync":{"parts":$parts}}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        http.createContext("/api/sync/v2/merge") { exchange ->
+            merges.incrementAndGet()
+            val raw =
+                java.util.zip
+                    .GZIPInputStream(exchange.requestBody)
+                    .readAllBytes()
+            val request =
+                PartRequest(
+                    exchange.requestHeaders.getFirst("X-Sync-Part"),
+                    exchange.requestHeaders.getFirst("X-Sync-Cursor"),
+                    exchange.requestHeaders.getFirst("X-Sync-Full"),
+                    ProtoBuf.decodeFromByteArray(Backup.serializer(), raw),
+                )
+            partRequests += request
+            val index = request.part?.substringBefore('/')?.toInt() ?: 0
+            if (fail(index)) {
+                exchange.sendResponseHeaders(400, -1)
+                exchange.close()
+            } else {
+                val bytes =
+                    ProtoBuf.encodeToByteArray(
+                        Backup.serializer(),
+                        Backup(backupManga = listOf(BackupManga(source = 9, url = "/from-server-$index", title = "S$index"))),
+                    )
+                exchange.responseHeaders.add("X-Sync-Cursor", cursorOf(index).toString())
+                if (echo) request.part?.let { exchange.responseHeaders.add("X-Sync-Part", it) }
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+        }
+        http.start()
+        server = http
+        userSettings.set(userId, userConfig.syncYomiHost, "http://127.0.0.1:${http.address.port}")
+    }
+
+    private fun partedLibrary() =
+        SyncData(
+            Backup(
+                backupManga = (1..60).map { BackupManga(source = 1, url = "/m$it", title = "Manga $it", favorite = true) },
+                backupCategories =
+                    listOf(
+                        suwayomi.tachidesk.manga.impl.backup.proto.models
+                            .BackupCategory(name = "Reading"),
+                    ),
+                meta = mapOf("webUI_defaultBookmarkColor" to "2"),
+            ),
+        )
+
+    @Test
+    fun `the buckets match the test vectors of the protocol`() {
+        assertEquals(3, partOf("2499283573021220255|/manga/one-piece", 4))
+        assertEquals(6, partOf("1|/m", 7))
+    }
+
+    @Test
+    fun `a full sync is sent in the parts the server suggests, each manga once, and the smallest cursor is kept`() =
+        runTest {
+            servePartially(parts = 3, cursorOf = { listOf(12L, 9L, 15L)[it] })
+            SyncYomiSyncService.useHttp(RetryingHttp(OkHttpClient()) {})
+            preferences.edit().putLong("sync_cursor_$userId", 5L).apply()
+            SyncProgress.begin(userId)
+
+            val result = SyncYomiSyncService.doSync(userId, partedLibrary(), true, Clock.System.now()) {}
+
+            assertEquals(3, partRequests.size)
+            assertEquals(listOf("0/3", "1/3", "2/3"), partRequests.map { it.part })
+            assertEquals(setOf("5"), partRequests.map { it.cursor }.toSet())
+            assertEquals(setOf("true"), partRequests.map { it.full }.toSet())
+            val sent = partRequests.flatMap { r -> r.body.backupManga.map { it.url } }
+            assertEquals((1..60).map { "/m$it" }.sorted(), sent.sorted())
+            partRequests.forEach { assertEquals(listOf("Reading"), it.body.backupCategories.map { c -> c.name }) }
+            assertEquals(mapOf("webUI_defaultBookmarkColor" to "2"), partRequests[0].body.meta)
+            assertEquals(emptyMap(), partRequests[1].body.meta)
+            assertEquals(9L, preferences.getLong("sync_cursor_$userId", 0))
+            assertEquals(
+                setOf("/from-server-0", "/from-server-1", "/from-server-2"),
+                result.backup!!
+                    .backupManga
+                    .map { it.url }
+                    .toSet(),
+            )
+            assertEquals(true, result.changed)
+        }
+
+    @Test
+    fun `a delta sync and a server that offers no parts send one request`() =
+        runTest {
+            servePartially(parts = 1)
+            SyncYomiSyncService.useHttp(RetryingHttp(OkHttpClient()) {})
+            SyncProgress.begin(userId)
+
+            SyncYomiSyncService.doSync(userId, partedLibrary(), true, Clock.System.now()) {}
+
+            assertEquals(listOf(null), partRequests.map { it.part })
+        }
+
+    @Test
+    fun `a failing part leaves the cursor where it was`() =
+        runTest {
+            servePartially(parts = 3, fail = { it == 1 })
+            SyncYomiSyncService.useHttp(RetryingHttp(OkHttpClient(), listOf(1.milliseconds)) {})
+            preferences.edit().putLong("sync_cursor_$userId", 5L).apply()
+            SyncProgress.begin(userId)
+
+            val failure = runCatching { SyncYomiSyncService.doSync(userId, partedLibrary(), true, Clock.System.now()) {} }.exceptionOrNull()
+
+            assertTrue(failure != null)
+            assertEquals(5L, preferences.getLong("sync_cursor_$userId", 0))
+            assertTrue(partRequests.none { it.part == "2/3" })
+        }
+
+    @Test
+    fun `a server that does not echo the part is not trusted with a library split in parts`() =
+        runTest {
+            servePartially(parts = 3, echo = false)
+            SyncYomiSyncService.useHttp(RetryingHttp(OkHttpClient()) {})
+            SyncProgress.begin(userId)
+
+            val failure = runCatching { SyncYomiSyncService.doSync(userId, partedLibrary(), true, Clock.System.now()) {} }.exceptionOrNull()
+
+            assertTrue(failure?.message.orEmpty().contains("did not answer in parts"), failure?.message)
+            assertEquals(1, merges.get())
+        }
 }

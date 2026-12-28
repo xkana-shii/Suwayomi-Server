@@ -38,6 +38,8 @@ internal class MergeRequest(
     val cursor: Long,
     val full: Boolean,
     val deletedCategories: Set<String> = emptySet(),
+    /** one part of a full sync, see [SyncPart] */
+    val part: SyncPart? = null,
 )
 
 internal class MergeAnswer(
@@ -45,11 +47,32 @@ internal class MergeAnswer(
     val cursor: Long,
     val changed: Boolean,
     val fullRequested: Boolean,
+    /** the `X-Sync-Part` the server echoed: present exactly when it answered in part mode */
+    val part: String? = null,
 )
 
 internal data class Capabilities(
     val supportsV2: Boolean,
+    val features: Set<String> = emptySet(),
+    /** the number of parts the server suggests for a full sync of the library it holds */
+    val suggestedParts: Int = 1,
+) {
+    val supportsParts: Boolean get() = FEATURE_PARTS in features && suggestedParts in 1..MAX_PARTS
+}
+
+@Serializable
+private data class CapabilitiesBody(
+    val features: List<String> = emptyList(),
+    val fullSync: FullSyncBody? = null,
 )
+
+@Serializable
+private data class FullSyncBody(
+    val parts: Int = 1,
+)
+
+internal const val FEATURE_PARTS = "parts"
+internal const val MAX_PARTS = 1024
 
 @Serializable
 private data class DeletedChapters(
@@ -81,12 +104,24 @@ internal class SyncYomiApi(
                 truncateAt = BODY_LIMIT_BYTES,
             )
         return when {
-            answer.code == HttpStatus.OK.code -> Capabilities(supportsV2 = true)
+            answer.code == HttpStatus.OK.code -> readCapabilities(answer)
             answer.code == HttpStatus.NOT_FOUND.code -> Capabilities(supportsV2 = false)
             answer.isRedirect -> throw SyncYomiException(REDIRECT_MESSAGE, answer.code)
             else -> throw SyncYomiException("Failed to probe server capabilities: ${answer.code}", answer.code)
         }
     }
+
+    /** a server that says nothing readable about its features is still v2: it just does not offer any */
+    private fun readCapabilities(answer: HttpAnswer): Capabilities {
+        val body = runCatching { capabilitiesJson.decodeFromString(CapabilitiesBody.serializer(), answer.text()) }.getOrNull()
+        return Capabilities(
+            supportsV2 = true,
+            features = body?.features?.toSet().orEmpty(),
+            suggestedParts = body?.fullSync?.parts ?: 1,
+        )
+    }
+
+    private val capabilitiesJson = Json { ignoreUnknownKeys = true }
 
     suspend fun postDeletedChapters(keys: Collection<String>): HttpAnswer {
         val body = json.encodeToString(DeletedChapters.serializer(), DeletedChapters(keys.toList()))
@@ -131,6 +166,7 @@ internal class SyncYomiApi(
         request: MergeRequest,
         onHeaders: (() -> Unit)? = null,
         reporter: SyncReporter? = null,
+        repeatAfterSent: Boolean = false,
     ): MergeAnswer {
         reporter?.detail("host", host)
         val headers =
@@ -138,6 +174,7 @@ internal class SyncYomiApi(
                 .add("X-Sync-Cursor", request.cursor.toString())
                 .add("X-Sync-Full", request.full.toString())
                 .add("Content-Encoding", "gzip")
+        request.part?.let { headers.add("X-Sync-Part", it.toString()) }
         if (request.deletedCategories.isNotEmpty()) {
             headers.add("X-Sync-Deleted-Categories", request.deletedCategories.joinToString(","))
         }
@@ -153,8 +190,9 @@ internal class SyncYomiApi(
                 reporter = reporter,
                 readTimeout = MERGE_READ_TIMEOUT,
                 writeTimeout = MERGE_WRITE_TIMEOUT,
-                // the server may still be merging what it was sent: sending the same library again would only make it slower
-                repeatAfterSent = false,
+                // the server may still be merging what it was sent: sending the same library again would only make it slower.
+                // A part is small and the server answers a repeated one from what it has stored, so a part may be repeated.
+                repeatAfterSent = repeatAfterSent,
             )
         if (!answer.isSuccessful) throw rejection(answer)
 
@@ -168,6 +206,7 @@ internal class SyncYomiApi(
             cursor = answer.headers["X-Sync-Cursor"]?.toLongOrNull() ?: throw SyncYomiException("Missing X-Sync-Cursor"),
             changed = answer.headers["X-Sync-Changed"]?.toBoolean() ?: true,
             fullRequested = answer.headers["X-Sync-Full-Requested"]?.toBoolean() ?: false,
+            part = answer.headers["X-Sync-Part"],
         )
     }
 

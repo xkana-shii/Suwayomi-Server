@@ -163,13 +163,22 @@ object SyncYomiSyncService {
         val pendingDeleted = pendingDeletedCategories(userId)
 
         setSyncState(SyncManager.SyncState.Uploading(startDate))
+        val reporter = SyncReporter(userId)
+        val cursorBefore = syncCursor(userId)
+        val parts = if (full) partsFor(api, userId) else 1
         val answer =
             try {
-                api.merge(
-                    MergeRequest(backup, syncCursor(userId), full, deletedCategories = pendingDeleted),
-                    onHeaders = { setSyncState(SyncManager.SyncState.Downloading(startDate)) },
-                    reporter = SyncReporter(userId),
-                )
+                if (parts >= 2) {
+                    mergeInParts(api, backup, cursorBefore, pendingDeleted, parts, reporter, userId) {
+                        setSyncState(SyncManager.SyncState.Downloading(startDate))
+                    }
+                } else {
+                    api.merge(
+                        MergeRequest(backup, cursorBefore, full, deletedCategories = pendingDeleted),
+                        onHeaders = { setSyncState(SyncManager.SyncState.Downloading(startDate)) },
+                        reporter = reporter,
+                    )
+                }
             } catch (e: SyncYomiException) {
                 reportSyncEvent(userId, SyncEventStatus.SYNC_FAILED, e.code?.let { "Server answered $it" } ?: e.message)
                 throw e
@@ -196,6 +205,56 @@ object SyncYomiSyncService {
 
         reportSyncEvent(userId, SyncEventStatus.SYNC_SUCCESS)
         return SyncResult(answer.backup, changed = answer.changed, protocolV2 = true)
+    }
+
+    /**
+     * fork: how many parts a full sync is sent in. The server offers parts when it says so in its capabilities and suggests
+     * a count from the size of the library it holds; one that does not leaves the whole library to one request.
+     */
+    private suspend fun partsFor(
+        api: SyncYomiApi,
+        userId: Int,
+    ): Int {
+        val capabilities = runCatching { api.capabilities() }.getOrNull()
+        val count = capabilities?.takeIf { it.supportsParts }?.suggestedParts ?: 1
+        SyncProgress.detail(userId, "serverParts", count.toString())
+        return count
+    }
+
+    /**
+     * fork: a full sync in parts (SyncYomi protocol v2, "Full sync in parts"). Every part is sent with the cursor held before
+     * the run, so each is judged against the same baseline; the cursor to keep afterwards is the smallest any part returned,
+     * because a larger one could skip changes other devices made to parts that were already answered. A part is idempotent
+     * on the server, so one that fails is repeated on its own, and a run that fails stores nothing.
+     */
+    private suspend fun mergeInParts(
+        api: SyncYomiApi,
+        backup: Backup,
+        cursor: Long,
+        pendingDeleted: Set<String>,
+        count: Int,
+        reporter: SyncReporter,
+        userId: Int,
+        onAnswerStarted: () -> Unit,
+    ): MergeAnswer {
+        val answers = ArrayList<MergeAnswer>(count)
+        for (index in 0 until count) {
+            val part = SyncPart(index, count)
+            SyncProgress.part(userId, index + 1, count)
+            val answer =
+                api.merge(
+                    MergeRequest(backup.forPart(part), cursor, full = true, deletedCategories = pendingDeleted, part = part),
+                    onHeaders = onAnswerStarted,
+                    reporter = reporter,
+                    repeatAfterSent = true,
+                )
+            if (answer.part != part.toString()) {
+                // the server sent the whole library instead of the part: what this device lacks is not in a part answer
+                throw SyncYomiException("The sync server did not answer in parts although it offers them.")
+            }
+            answers += answer
+        }
+        return answers.combined()
     }
 
     /** fork: what a sync advances, so a restore that fails afterwards can put it back and receive the same changes again */
@@ -839,4 +898,19 @@ object SyncYomiSyncService {
 
         return mergedSources
     }
+}
+
+/** the answers of the parts of one full sync as the answer of a single merge, with the smallest cursor any part returned */
+internal fun List<MergeAnswer>.combined(): MergeAnswer {
+    val first = first()
+    return MergeAnswer(
+        backup =
+            first.backup.copy(
+                backupManga = flatMap { it.backup.backupManga },
+                deletions = flatMap { it.backup.deletions }.distinct(),
+            ),
+        cursor = minOf { it.cursor },
+        changed = any { it.changed },
+        fullRequested = any { it.fullRequested },
+    )
 }

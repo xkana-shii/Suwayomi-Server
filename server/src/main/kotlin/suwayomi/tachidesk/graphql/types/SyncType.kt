@@ -52,6 +52,8 @@ data class SyncProgressStatus(
     val attempt: Int,
     val maxAttempts: Int,
     val note: String?,
+    val part: Int,
+    val partCount: Int,
     val timings: List<SyncStageDuration>,
     val details: List<SyncDetail>,
 )
@@ -67,6 +69,8 @@ fun SyncProgressSnapshot.toStatus(): SyncProgressStatus =
         attempt = attempt,
         maxAttempts = maxAttempts,
         note = note,
+        part = part,
+        partCount = partCount,
         timings = timings.map { SyncStageDuration(it.stage, it.millis) },
         details = details.map { SyncDetail(it.key, it.value) },
     )

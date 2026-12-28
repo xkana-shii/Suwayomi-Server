@@ -54,6 +54,9 @@ data class SyncProgressSnapshot(
     val attempt: Int = 1,
     val maxAttempts: Int = 1,
     val note: String? = null,
+    /** the part of a full sync in parts that is being exchanged, counted from 1; both 0 when the sync is not in parts */
+    val part: Int = 0,
+    val partCount: Int = 0,
     /** how long each stage that is over took */
     val timings: List<SyncStageTime> = emptyList(),
     /** measurements of the stage and the connection: name to value */
@@ -123,12 +126,42 @@ internal object SyncProgress {
         flowOf(userId).update { it?.copy(done = done, total = total ?: it.total) }
     }
 
+    /** measurements that add up over the parts and retries of a sync */
+    private val summed =
+        setOf(
+            "encodeMs",
+            "compressMs",
+            "sendMs",
+            "serverWaitMs",
+            "decodeMs",
+            "dnsMs",
+            "connectMs",
+            "tlsMs",
+            "wireBytesSent",
+            "wireBytesReceived",
+            "rawBytes",
+            "sentBytes",
+        )
+
     fun detail(
         userId: Int,
         name: String,
         value: String,
     ) {
-        flowOf(userId).update { it?.copy(details = it.details + (name to value)) }
+        flowOf(userId).update { old ->
+            old?.let {
+                val total = if (name in summed) (it.details[name]?.toLongOrNull() ?: 0L) + (value.toLongOrNull() ?: 0L) else null
+                it.copy(details = it.details + (name to (total?.toString() ?: value)))
+            }
+        }
+    }
+
+    fun part(
+        userId: Int,
+        part: Int,
+        partCount: Int,
+    ) {
+        flowOf(userId).update { it?.copy(part = part, partCount = partCount) }
     }
 
     fun retrying(
