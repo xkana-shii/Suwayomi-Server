@@ -71,6 +71,8 @@ private data class FullSyncBody(
     val parts: Int = 1,
 )
 
+private const val ANSWER_PREVIEW_BYTES = 48
+
 internal const val FEATURE_PARTS = "parts"
 internal const val MAX_PARTS = 1024
 
@@ -198,7 +200,7 @@ internal class SyncYomiApi(
 
         reporter?.enter(SyncStage.DECODING, answer.body.size.toLong(), SyncProgressUnit.BYTES)
         val decodeStart = System.nanoTime()
-        val decoded = decodeAnswer(answer.body)
+        val decoded = decodeAnswer(answer)
         reporter?.detail("decodeMs", ((System.nanoTime() - decodeStart) / 1_000_000).toString())
 
         return MergeAnswer(
@@ -210,12 +212,23 @@ internal class SyncYomiApi(
         )
     }
 
-    private fun decodeAnswer(bytes: ByteArray): Backup =
+    private fun decodeAnswer(answer: HttpAnswer): Backup =
         try {
-            protoBuf.decodeFromByteArray(Backup.serializer(), bytes)
+            protoBuf.decodeFromByteArray(Backup.serializer(), answer.body)
         } catch (e: SerializationException) {
-            logger.error(e) { "Bad content responded from server" }
-            throw SyncYomiException("Bad content responded from server")
+            // what the server sent instead, so that a failure explains itself: the status, the kind of content, how much of it
+            // and how it starts (printable characters only, and only in the log: it may be a piece of the library)
+            val kind = answer.headers["Content-Type"] ?: "no content type"
+            val encoding = answer.headers["Content-Encoding"]?.let { ", $it" }.orEmpty()
+            val start =
+                answer.body
+                    .take(ANSWER_PREVIEW_BYTES)
+                    .map { if (it in 32..126) it.toInt().toChar() else '.' }
+                    .joinToString("")
+            logger.error(e) {
+                "Bad content responded from server: HTTP ${answer.code}, $kind$encoding, ${answer.body.size} bytes, starts with \"$start\""
+            }
+            throw SyncYomiException("Bad content responded from server (HTTP ${answer.code}, $kind$encoding, ${answer.body.size} bytes)")
         }
 
     private fun rejection(answer: HttpAnswer): SyncYomiException {

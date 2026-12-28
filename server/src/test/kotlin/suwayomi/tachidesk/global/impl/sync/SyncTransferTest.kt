@@ -328,4 +328,42 @@ class SyncTransferTest : ApplicationTest() {
             assertTrue(failure?.message.orEmpty().contains("did not answer in parts"), failure?.message)
             assertEquals(1, merges.get())
         }
+
+    @Test
+    fun `an answer that cannot be decoded is reported with what the server sent`() =
+        runTest {
+            val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            http.createContext("/api/sync/v2/capabilities") { exchange ->
+                val body = """{"version":2}""".toByteArray()
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            http.createContext("/api/sync/v2/merge") { exchange ->
+                exchange.requestBody.readAllBytes()
+                val body = "<html>Bad gateway page</html>".toByteArray()
+                exchange.responseHeaders.add("X-Sync-Cursor", "3")
+                exchange.responseHeaders.add("Content-Type", "text/html")
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            http.start()
+            server = http
+            userSettings.set(userId, userConfig.syncYomiHost, "http://127.0.0.1:${http.address.port}")
+            SyncYomiSyncService.useHttp(RetryingHttp(OkHttpClient()) {})
+            SyncProgress.begin(userId)
+
+            val failure =
+                runCatching {
+                    SyncYomiSyncService.doSync(
+                        userId,
+                        SyncData(Backup(backupManga = listOf(BackupManga(source = 1, url = "/a", title = "A")))),
+                        true,
+                        Clock.System.now(),
+                    ) {}
+                }.exceptionOrNull()
+
+            val message = failure?.message.orEmpty()
+            assertTrue(message.contains("Bad content responded from server (HTTP 200, text/html"), message)
+            assertTrue(message.contains("29 bytes"), message)
+        }
 }
