@@ -347,6 +347,14 @@ class UserConfig {
         defaultValue = false,
     )
 
+    /** fork: extra headers sent with every SyncYomi request, one "Name: value" per line (e.g. for an access proxy) */
+    val syncYomiExtraHeaders: UserSetting<String> = userSetting(
+        key = "syncYomiExtraHeaders",
+        protoNumber = 1002,
+        group = SettingGroup.SYNCYOMI,
+        defaultValue = "",
+    )
+
     /** fork: sync the user settings too; the SyncYomi connection settings themselves never travel */
     val syncDataUserSettings: UserSetting<Boolean> = userSetting(
         key = "syncDataUserSettings",

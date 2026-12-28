@@ -564,6 +564,7 @@ object SyncYomiSyncService {
             .add("X-Device-Name", DEVICE_NAME)
             .add("X-App-Name", SYNC_APP_NAME)
             .add("X-App-Version", BuildConfig.VERSION)
+            .apply { SyncExtraHeaders.parse(userConfig.syncYomiExtraHeaders.value(userId)).forEach { (name, value) -> set(name, value) } }
 
     private fun syncClient() =
         network.client

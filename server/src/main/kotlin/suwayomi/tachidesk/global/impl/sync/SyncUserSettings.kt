@@ -20,6 +20,7 @@ internal fun BackupUserSettings.withoutSyncConnection(): BackupUserSettings =
         syncInterval = null,
         syncYomiHost = null,
         syncYomiApiKey = null,
+        syncYomiExtraHeaders = null,
         syncDataManga = null,
         syncDataChapters = null,
         syncDataTracking = null,
