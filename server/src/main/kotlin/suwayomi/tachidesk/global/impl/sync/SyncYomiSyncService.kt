@@ -215,6 +215,10 @@ object SyncYomiSyncService {
         api: SyncYomiApi,
         userId: Int,
     ): Int {
+        if (!userConfig.syncFullSyncInParts.value(userId)) {
+            SyncProgress.detail(userId, "serverParts", "off")
+            return 1
+        }
         val capabilities = runCatching { api.capabilities() }.getOrNull()
         val count = capabilities?.takeIf { it.supportsParts }?.suggestedParts ?: 1
         SyncProgress.detail(userId, "serverParts", count.toString())

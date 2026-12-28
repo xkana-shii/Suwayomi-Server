@@ -29,6 +29,7 @@ internal fun BackupUserSettings.withoutSyncConnection(): BackupUserSettings =
         syncDataHistory = null,
         syncDataCategories = null,
         syncDataUserSettings = null,
+        syncFullSyncInParts = null,
     )
 
 /**

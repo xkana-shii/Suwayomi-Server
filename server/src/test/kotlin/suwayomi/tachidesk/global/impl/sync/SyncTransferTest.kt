@@ -302,6 +302,26 @@ class SyncTransferTest : ApplicationTest() {
         }
 
     @Test
+    fun `a full sync is sent in one request when parts are turned off`() =
+        runTest {
+            servePartially(parts = 3)
+            userSettings.set(userId, userConfig.syncFullSyncInParts, false)
+            SyncYomiSyncService.useHttp(RetryingHttp(OkHttpClient()) {})
+            SyncProgress.begin(userId)
+
+            SyncYomiSyncService.doSync(userId, partedLibrary(), true, Clock.System.now()) {}
+
+            assertEquals(listOf(null), partRequests.map { it.part })
+            assertEquals(
+                60,
+                partRequests
+                    .single()
+                    .body.backupManga.size,
+            )
+            assertEquals("true", partRequests.single().full)
+        }
+
+    @Test
     fun `a failing part leaves the cursor where it was`() =
         runTest {
             servePartially(parts = 3, fail = { it == 1 })

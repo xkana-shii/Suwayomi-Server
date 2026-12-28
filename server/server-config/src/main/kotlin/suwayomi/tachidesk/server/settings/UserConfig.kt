@@ -362,6 +362,17 @@ class UserConfig {
         group = SettingGroup.SYNCYOMI,
         defaultValue = false,
     )
+
+    /**
+     * fork: send a full sync in the parts a SyncYomi server suggests (protocol v2, "Full sync in parts"). Turn it off to send the
+     * whole library in one request, which is faster on a server that spends a long time on every request, however small.
+     */
+    val syncFullSyncInParts: UserSetting<Boolean> = userSetting(
+        key = "syncFullSyncInParts",
+        protoNumber = 1003,
+        group = SettingGroup.SYNCYOMI,
+        defaultValue = true,
+    )
 }
 
 val userConfig: UserConfig by lazy { UserConfig() }
