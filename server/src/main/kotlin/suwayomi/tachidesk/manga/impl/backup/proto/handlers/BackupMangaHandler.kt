@@ -212,6 +212,15 @@ object BackupMangaHandler {
                                     .where { (MangaMetaTable.ref inIds mangaIds) and (MangaMetaTable.user eq userId) }
                                     .groupBy { it[MangaMetaTable.ref].value }
                                     .mapValues { (_, rows) -> rows.associate { it[MangaMetaTable.key] to it[MangaMetaTable.value] } }
+                            } else if (mangaIds.isNotEmpty()) {
+                                // fork: the excluded scanlators are carried even without the client data, so they sync
+                                MangaMetaTable
+                                    .selectAll()
+                                    .where {
+                                        (MangaMetaTable.ref inIds mangaIds) and (MangaMetaTable.user eq userId) and
+                                            (MangaMetaTable.key eq META_EXCLUDED_SCANLATORS)
+                                    }.groupBy { it[MangaMetaTable.ref].value }
+                                    .mapValues { (_, rows) -> rows.associate { it[MangaMetaTable.key] to it[MangaMetaTable.value] } }
                             } else {
                                 emptyMap()
                             }
@@ -323,6 +332,7 @@ object BackupMangaHandler {
 
             var meta = prefetched.mangaMetaByMangaId[mangaId].orEmpty()
             var excludedScanlators: List<String> = emptyList()
+            val rawExcludedScanlators = meta[META_EXCLUDED_SCANLATORS]
             meta[META_EXCLUDED_SCANLATORS]?.let { jsonStr ->
                 excludedScanlators =
                     try {
@@ -379,6 +389,9 @@ object BackupMangaHandler {
 
             if (flags.includeClientData) {
                 backupManga.meta = meta
+            } else if (rawExcludedScanlators != null) {
+                // an emptied list has to travel as well, or another device could not learn that it was cleared
+                backupManga.meta = mapOf(META_EXCLUDED_SCANLATORS to rawExcludedScanlators)
             }
 
             if (flags.includeChapters || flags.includeHistory) {
@@ -613,7 +626,12 @@ object BackupMangaHandler {
                 mutableMeta.putAll(metaFromChapterFlags(manga.chapterFlags.toLong()))
 
                 if (flags.includeClientData && mutableMeta.isNotEmpty()) {
-                    modifyMangasMetas(userId, mapOf(mangaId to mutableMeta))
+                    modifyMangasMetas(userId, mapOf(mangaId to mutableMeta), touch = false)
+                } else if (!flags.includeClientData && flags.includeManga) {
+                    // fork: sync restores the excluded scanlators of a manga without the rest of the client data
+                    manga.meta[META_EXCLUDED_SCANLATORS]?.let {
+                        modifyMangasMetas(userId, mapOf(mangaId to mapOf(META_EXCLUDED_SCANLATORS to it)), touch = false)
+                    }
                 }
 
                 // merge chapter data
@@ -725,7 +743,7 @@ object BackupMangaHandler {
         }
         if (customThumbnailUrl != null && customThumbnailUrl != currentThumbnailUrl) clearThumbnail(mangaId)
 
-        modifyMangasMetas(userId, mapOf(mangaId to metaUpdates))
+        modifyMangasMetas(userId, mapOf(mangaId to metaUpdates), touch = false)
     }
 
     /**

@@ -74,6 +74,7 @@ data class SyncData(
 object SyncManager {
     private const val PREF_LAST_PUSHED_AT = "last_pushed_at"
     private const val PREF_SYNCED_SETTINGS = "synced_user_settings"
+    private const val PREF_SYNCED_WEBUI = "synced_webui_settings"
     private const val PREF_SERVER_IDENTITY = "server_identity"
     private const val PREF_DATABASE_ID = "database_id"
 
@@ -362,14 +363,24 @@ object SyncManager {
             val currentUserSettings = BackupUserSettingsHandler.backup(backupFlags, userId)?.withoutSyncConnection()
             val lastSyncedSettings =
                 SyncUserSettingsDiff.deserialize(syncPreferences.getString("${PREF_SYNCED_SETTINGS}_$userId", null))
+            val uploadedUserSettings = currentUserSettings?.let { SyncUserSettingsDiff.changed(it, lastSyncedSettings) }
+            val currentWebUi = if (backupFlags.includeUserSettings) SyncWebUiSettings.current(userId) else null
+            val uploadedWebUi =
+                currentWebUi
+                    ?.let {
+                        SyncWebUiSettings.changed(
+                            it,
+                            SyncWebUiSettings.deserialize(syncPreferences.getString("${PREF_SYNCED_WEBUI}_$userId", null)),
+                        )
+                    }.orEmpty()
             val backup =
                 Backup(
                     backupMangas,
                     backupCategories,
                     BackupSourceHandler.backup(userId, backupMangas, backupFlags),
-                    emptyMap(),
+                    uploadedWebUi,
                     null,
-                    currentUserSettings?.let { SyncUserSettingsDiff.changed(it, lastSyncedSettings) },
+                    uploadedUserSettings,
                 ).withCompat(userId)
 
             val syncData =
@@ -390,10 +401,20 @@ object SyncManager {
                 return
             }
 
+            // what another device changed in the settings is applied whether or not the library has news
+            val receivedWebUi = SyncWebUiSettings.received(remoteBackup.meta, uploadedWebUi)
+            if (backupFlags.includeUserSettings) {
+                remoteBackup.userSettings?.withoutSyncConnection()?.let {
+                    BackupUserSettingsHandler.restore(userId, SyncUserSettingsDiff.received(it, uploadedUserSettings), null)
+                }
+                SyncWebUiSettings.apply(userId, receivedWebUi)
+            }
+
             fun complete() {
                 markSyncSchema(userId, converge)
                 SyncChapterDownloads.apply(userId, chaptersBefore)
                 rememberSyncedSettings(userId, currentUserSettings, remoteBackup.userSettings?.withoutSyncConnection())
+                rememberSyncedWebUi(userId, currentWebUi, receivedWebUi)
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
             }
 
@@ -616,6 +637,7 @@ object SyncManager {
             .remove("${PREF_LAST_PUSHED_AT}_$userId")
             .remove("${PREF_SYNC_SCHEMA}_$userId")
             .remove("${PREF_SYNCED_SETTINGS}_$userId")
+            .remove("${PREF_SYNCED_WEBUI}_$userId")
             .apply()
     }
 
@@ -653,6 +675,20 @@ object SyncManager {
                 "${PREF_SYNCED_SETTINGS}_$userId",
                 SyncUserSettingsDiff.serialize(SyncUserSettingsDiff.afterSync(uploadedFrom, received)),
             )
+        }
+        edit.apply()
+    }
+
+    private fun rememberSyncedWebUi(
+        userId: Int,
+        uploadedFrom: Map<String, String>?,
+        received: Map<String, String>,
+    ) {
+        val edit = syncPreferences.edit()
+        if (uploadedFrom == null) {
+            edit.remove("${PREF_SYNCED_WEBUI}_$userId")
+        } else {
+            edit.putString("${PREF_SYNCED_WEBUI}_$userId", SyncWebUiSettings.serialize(uploadedFrom + received))
         }
         edit.apply()
     }

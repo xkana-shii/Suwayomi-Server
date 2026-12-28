@@ -71,6 +71,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.time.Instant
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 
 private val logger = KotlinLogging.logger { }
@@ -422,9 +423,14 @@ object Manga {
         modifyMangasMetas(userId, mapOf(mangaId to mapOf(key to value)))
     }
 
+    /** WebUI meta that sync carries with the manga, so editing it has to mark the manga as modified */
+    const val EXCLUDED_SCANLATORS_META = "webUI_excludedScanlators"
+
+    /** [touch]: mark the manga of a changed excluded-scanlators list as modified, so the next sync uploads it */
     fun modifyMangasMetas(
         userId: Int,
         metaByMangaId: Map<Int, Map<String, String>>,
+        touch: Boolean = true,
     ) {
         transaction {
             val mangaIds = metaByMangaId.keys
@@ -477,6 +483,15 @@ object Manga {
                     this[MangaMetaTable.key] = entry.key
                     this[MangaMetaTable.value] = entry.value
                     this[MangaMetaTable.user] = userId
+                }
+            }
+
+            if (touch) {
+                val touched = metaByMangaId.filterValues { EXCLUDED_SCANLATORS_META in it }.keys
+                if (touched.isNotEmpty()) {
+                    MangaUserTable.update({ (MangaUserTable.user eq userId) and (MangaUserTable.manga inList touched) }) {
+                        it[lastModifiedAt] = Clock.System.now().epochSeconds
+                    }
                 }
             }
         }

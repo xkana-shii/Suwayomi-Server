@@ -57,6 +57,15 @@ internal object SyncUserSettingsDiff {
         return JsonObject(current.toObject().filter { (key, value) -> before[key] != value }).toSettings()
     }
 
+    /** what another device changed: [remote] without the settings this device uploaded in the same run */
+    fun received(
+        remote: BackupUserSettings,
+        uploaded: BackupUserSettings?,
+    ): BackupUserSettings {
+        val own = uploaded?.toObject().orEmpty()
+        return JsonObject(remote.toObject().filterKeys { it !in own }).toSettings()
+    }
+
     /** the settings both devices now agree on: what was uploaded, overlaid with what the server answered */
     fun afterSync(
         uploadedFrom: BackupUserSettings,
