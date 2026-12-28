@@ -3,6 +3,7 @@
 package suwayomi.tachidesk.graphql.mutations
 
 import com.expediagroup.graphql.generator.annotations.GraphQLDeprecated
+import com.expediagroup.graphql.generator.annotations.GraphQLDescription
 import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import com.expediagroup.graphql.server.extensions.toGraphQLError
 import eu.kanade.tachiyomi.source.local.LocalSource
@@ -26,6 +27,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.types.ChapterType
+import suwayomi.tachidesk.graphql.types.MangaKomikkuDetailsType
 import suwayomi.tachidesk.graphql.types.MangaMetaType
 import suwayomi.tachidesk.graphql.types.MangaType
 import suwayomi.tachidesk.graphql.types.MetaInput
@@ -33,6 +35,8 @@ import suwayomi.tachidesk.manga.impl.Library
 import suwayomi.tachidesk.manga.impl.LocalMangaDetailsService
 import suwayomi.tachidesk.manga.impl.Manga
 import suwayomi.tachidesk.manga.impl.MangaList
+import suwayomi.tachidesk.manga.impl.backup.proto.BackupCompatStore
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMangaCompat
 import suwayomi.tachidesk.manga.impl.update.IUpdater
 import suwayomi.tachidesk.manga.impl.util.getThumbnailDownloadPath
 import suwayomi.tachidesk.manga.impl.util.storage.ImageResponse
@@ -599,6 +603,58 @@ class MangaMutation {
                     }
                 }.build() as DataFetcherResult<FetchMangaAndChaptersPayload?>
         }
+    }
+
+    data class UpdateMangaKomikkuDetailsInput(
+        val clientMutationId: String? = null,
+        val id: Int,
+        @GraphQLDescription("The user's alternative titles; null removes the edit and shows the ones of the source again")
+        val customAltTitles: List<String>? = null,
+        @GraphQLDescription("The user's score from 0 to 100; null removes the edit")
+        val customScore: Int? = null,
+    )
+
+    data class UpdateMangaKomikkuDetailsPayload(
+        val clientMutationId: String?,
+        val details: MangaKomikkuDetailsType,
+        val manga: MangaType,
+    )
+
+    @RequireAuth
+    fun updateMangaKomikkuDetails(
+        @GraphQLIgnore
+        userId: Int,
+        input: UpdateMangaKomikkuDetailsInput,
+    ): UpdateMangaKomikkuDetailsPayload {
+        require(input.customScore == null || input.customScore in 0..100) { "The score has to be from 0 to 100" }
+        val titles =
+            input.customAltTitles
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+        val compat =
+            transaction {
+                val row = MangaTable.selectAll().where { MangaTable.id eq input.id }.firstOrNull() ?: error("Manga ${input.id} not found")
+                val key = BackupCompatStore.mangaKey(row[MangaTable.sourceReference], row[MangaTable.url])
+                val updated =
+                    (BackupCompatStore.getManga(userId, listOf(key))[key] ?: BackupMangaCompat()).apply {
+                        customAltTitles = titles
+                        customScore = input.customScore
+                    }
+                BackupCompatStore.putManga(userId, key, updated)
+                updated
+            }
+        val manga =
+            transaction {
+                MangaType(
+                    MangaTable
+                        .getWithUserData(userId)
+                        .selectAll()
+                        .where { MangaTable.id eq input.id }
+                        .first(),
+                )
+            }
+        return UpdateMangaKomikkuDetailsPayload(input.clientMutationId, MangaKomikkuDetailsType.of(input.id, compat), manga)
     }
 
     data class SetMangaMetaInput(

@@ -12,12 +12,15 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import okio.Buffer
 import okio.buffer
 import okio.gzip
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.TestInstance
+import suwayomi.tachidesk.graphql.mutations.MangaMutation
 import suwayomi.tachidesk.manga.impl.backup.proto.BackupCompatStore
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupExport
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupImport
@@ -208,4 +211,81 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
         assertEquals(mapOf("/c" to 3L), read.readDurations)
         assertEquals(emptyList<String>(), read.altTitles)
     }
+
+    @Test
+    fun `komikku details of a restored manga are shown and the user can edit the titles and score`() =
+        runTest {
+            val input =
+                Backup(
+                    backupManga =
+                        listOf(
+                            BackupManga(
+                                source = 1,
+                                url = "/shown",
+                                title = "Shown",
+                                favorite = true,
+                                altTitles = listOf("Other", "Third"),
+                                score = 83,
+                                votes = 12,
+                                contentRating = 2,
+                                externalLinks = listOf(BackupExternalLink("Site", "https://example.test", "en")),
+                                extraInfo = listOf(BackupExtraInfo("Label", "Value")),
+                            ),
+                        ),
+                )
+            ProtoBackupImport.restoreLegacy(1, gzip(ProtoBuf.encodeToByteArray(Backup.serializer(), input)).inputStream(), flags = flags)
+            val mangaId =
+                transaction {
+                    MangaTable
+                        .selectAll()
+                        .where { MangaTable.url eq "/shown" }
+                        .single()[MangaTable.id]
+                        .value
+                }
+
+            val mutation = MangaMutation()
+            val edited =
+                mutation.updateMangaKomikkuDetails(
+                    1,
+                    MangaMutation.UpdateMangaKomikkuDetailsInput(
+                        id = mangaId,
+                        customAltTitles = listOf(" Mine ", "Mine", ""),
+                        customScore = 95,
+                    ),
+                )
+            assertEquals(listOf("Mine"), edited.details.customAltTitles)
+            assertEquals(95, edited.details.customScore)
+            assertEquals(listOf("Other", "Third"), edited.details.altTitles)
+            assertEquals(83, edited.details.score)
+            assertEquals(12, edited.details.votes)
+            assertEquals(
+                "Site",
+                edited.details.externalLinks
+                    .single()
+                    .label,
+            )
+            assertEquals(
+                "Value",
+                edited.details.extraInfo
+                    .single()
+                    .value,
+            )
+            assertEquals("Shown", edited.manga.title)
+
+            val exported =
+                ProtoBackupExport
+                    .createBackup(1, flags)
+                    .use { stream ->
+                        val raw = (okio.Buffer().readFrom(stream) as okio.Source).gzip().buffer().readByteArray()
+                        ProtoBuf.decodeFromByteArray(Backup.serializer(), raw)
+                    }.backupManga
+                    .single { it.url == "/shown" }
+            assertEquals(listOf("Mine"), exported.customAltTitles)
+            assertEquals(95, exported.customScore)
+
+            val cleared = mutation.updateMangaKomikkuDetails(1, MangaMutation.UpdateMangaKomikkuDetailsInput(id = mangaId))
+            assertEquals(null, cleared.details.customAltTitles)
+            assertEquals(null, cleared.details.customScore)
+            assertEquals(listOf("Other", "Third"), cleared.details.altTitles)
+        }
 }

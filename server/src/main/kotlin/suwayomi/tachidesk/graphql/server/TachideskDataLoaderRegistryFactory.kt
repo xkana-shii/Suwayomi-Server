@@ -29,6 +29,7 @@ import suwayomi.tachidesk.graphql.dataLoaders.FirstUnreadChapterForMangaDataLoad
 import suwayomi.tachidesk.graphql.dataLoaders.GlobalMetaDataLoader
 import suwayomi.tachidesk.graphql.dataLoaders.HasDuplicateChaptersForMangaDataLoader
 import suwayomi.tachidesk.graphql.dataLoaders.HighestNumberedChapterForMangaDataLoader
+import suwayomi.tachidesk.graphql.dataLoaders.KomikkuDetailsForMangaDataLoader
 import suwayomi.tachidesk.graphql.dataLoaders.LastReadChapterForMangaDataLoader
 import suwayomi.tachidesk.graphql.dataLoaders.LatestFetchedChapterForMangaDataLoader
 import suwayomi.tachidesk.graphql.dataLoaders.LatestReadChapterForMangaDataLoader
@@ -70,6 +71,7 @@ class TachideskDataLoaderRegistryFactory {
                 ChapterFlagCountForMangaDataLoader(),
                 ScanlatorSettingsForMangaDataLoader(),
                 BookmarkColorsForMangaDataLoader(),
+                KomikkuDetailsForMangaDataLoader(),
                 SubtreeMangaCountForCategoryDataLoader(),
                 VisibleSubtreeMangaCountForCategoryDataLoader(),
                 HasDuplicateChaptersForMangaDataLoader(),

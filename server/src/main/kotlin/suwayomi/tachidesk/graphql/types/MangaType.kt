@@ -129,6 +129,10 @@ class MangaType(
     fun bookmarkColors(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<List<Int>> =
         dataFetchingEnvironment.getValueFromDataLoader("BookmarkColorsForMangaDataLoader", id)
 
+    @GraphQLDescription("fork (Komikku port): alternative titles, score, banner, links and more, kept from Komikku")
+    fun komikkuDetails(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<MangaKomikkuDetailsType> =
+        dataFetchingEnvironment.getValueFromDataLoader("KomikkuDetailsForMangaDataLoader", id)
+
     fun scanlatorSettings(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<MangaScanlatorSettingsType> =
         dataFetchingEnvironment.getValueFromDataLoader("ScanlatorSettingsForMangaDataLoader", id)
 
