@@ -10,6 +10,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.models.StringPreferenceValue
 import suwayomi.tachidesk.manga.impl.backup.proto.models.StringSetPreferenceValue
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 
 class KomikkuAppPreferencesTest {
     private fun settings(vararg prefs: BackupPreference) = KomikkuAppPreferences.toWebUiSettings(prefs.toList())
@@ -207,6 +208,33 @@ class KomikkuAppPreferencesMappingTest {
     fun `an update interval is off at zero and at least the server's smallest otherwise`() {
         assertEquals(0.0, map(int("pref_library_update_interval_key", 0)).server.globalUpdateInterval)
         assertEquals(6.0, map(int("pref_library_update_interval_key", 1)).server.globalUpdateInterval)
+    }
+
+    @Test
+    fun `the sync service, host, interval and what is synced are carried over, but never the API key`() {
+        val user =
+            map(
+                int("sync_service", 1),
+                str("connection_sync_client_host", " https://sync.example.test "),
+                int("sync_interval", 360),
+                bool("sync_library_entries", true),
+                bool("sync_history", false),
+                bool("sync_appSettings", true),
+                str("connection_sync_client_api_key", "not-copied"),
+            ).user
+
+        assertEquals(true, user.syncWithSyncYomi)
+        assertEquals("https://sync.example.test", user.syncYomiHost)
+        assertEquals(6.hours, user.syncInterval)
+        assertEquals(true, user.syncDataManga)
+        assertEquals(false, user.syncDataHistory)
+        assertEquals(true, user.syncDataUserSettings)
+        assertEquals(null, user.syncDataChapters)
+    }
+
+    @Test
+    fun `another sync service is not SyncYomi`() {
+        assertEquals(false, map(int("sync_service", 2)).user.syncWithSyncYomi)
     }
 
     @Test
