@@ -629,7 +629,13 @@ object BackupMangaHandler {
                     modifyMangasMetas(userId, mapOf(mangaId to mutableMeta), touch = false)
                 } else if (!flags.includeClientData && flags.includeManga) {
                     // fork: sync restores the excluded scanlators of a manga without the rest of the client data
-                    manga.meta[META_EXCLUDED_SCANLATORS]?.let {
+                    // Komikku and Mihon send the list in its own field, another Suwayomi in the meta
+                    val excluded =
+                        manga.meta[META_EXCLUDED_SCANLATORS]
+                            ?: manga.excludedScanlators
+                                .takeIf { it.isNotEmpty() }
+                                ?.let { json.encodeToString(ListSerializer(String.serializer()), it) }
+                    excluded?.let {
                         modifyMangasMetas(userId, mapOf(mangaId to mapOf(META_EXCLUDED_SCANLATORS to it)), touch = false)
                     }
                 }

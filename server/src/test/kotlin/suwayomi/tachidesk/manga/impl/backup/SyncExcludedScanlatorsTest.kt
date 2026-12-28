@@ -75,6 +75,13 @@ class SyncExcludedScanlatorsTest : ApplicationTest() {
     }
 
     @Test
+    fun `the list Komikku sends in its own field is applied`() {
+        restore(BackupManga(source = 1, url = "/k", title = "K", favorite = true, excludedScanlators = listOf("Group K")))
+
+        assertEquals("[\"Group K\"]", exported("/k").meta[Manga.EXCLUDED_SCANLATORS_META])
+    }
+
+    @Test
     fun `an emptied list travels too`() {
         restore(
             BackupManga(
