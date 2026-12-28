@@ -41,6 +41,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategory
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupChapter
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupManga
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupUserSettings
 import suwayomi.tachidesk.manga.impl.backup.proto.withCompat
 import suwayomi.tachidesk.manga.model.dataclass.MangaDataClass
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
@@ -73,6 +74,7 @@ data class SyncData(
 
 object SyncManager {
     private const val PREF_LAST_PUSHED_AT = "last_pushed_at"
+    private const val PREF_SYNCED_SETTINGS = "synced_user_settings"
 
     // bump to force one full converging sync after a change to how versions are maintained
     private const val PREF_SYNC_SCHEMA = "sync_schema"
@@ -354,6 +356,9 @@ object SyncManager {
             val backupCategories =
                 BackupCategoryHandler.backup(userId, backupFlags).filter { it.name != Category.DEFAULT_CATEGORY_NAME }
             toWireCategoryOrders(backupCategories, backupMangas)
+            val currentUserSettings = BackupUserSettingsHandler.backup(backupFlags, userId)?.withoutSyncConnection()
+            val lastSyncedSettings =
+                SyncUserSettingsDiff.deserialize(syncPreferences.getString("${PREF_SYNCED_SETTINGS}_$userId", null))
             val backup =
                 Backup(
                     backupMangas,
@@ -361,7 +366,7 @@ object SyncManager {
                     BackupSourceHandler.backup(userId, backupMangas, backupFlags),
                     emptyMap(),
                     null,
-                    BackupUserSettingsHandler.backup(backupFlags, userId)?.withoutSyncConnection(),
+                    currentUserSettings?.let { SyncUserSettingsDiff.changed(it, lastSyncedSettings) },
                 ).withCompat(userId)
 
             val syncData =
@@ -386,6 +391,7 @@ object SyncManager {
                 result.backup?.deletions?.let { SyncTombstones.apply(userId, it) }
                 SyncYomiSyncService.commit(userId, result, full, startInstant)
                 markSyncSchema(userId, converge)
+                rememberSyncedSettings(userId, currentUserSettings, result.backup?.userSettings?.withoutSyncConnection())
                 finishWithSuccess(userId, startInstant, periodic, pushedAt = startInstant)
                 SyncYomiSyncService.reportOutcome(userId, success = true)
             }
@@ -611,6 +617,7 @@ object SyncManager {
                 .edit()
                 .remove("${PREF_LAST_PUSHED_AT}_$userId")
                 .remove("${PREF_SYNC_SCHEMA}_$userId")
+                .remove("${PREF_SYNCED_SETTINGS}_$userId")
                 .apply()
         }
         if (known != databaseId) {
@@ -628,6 +635,23 @@ object SyncManager {
         }
 
     private fun lastPushedAt(userId: Int): Long = syncPreferences.getLong("${PREF_LAST_PUSHED_AT}_$userId", 0L)
+
+    private fun rememberSyncedSettings(
+        userId: Int,
+        uploadedFrom: BackupUserSettings?,
+        received: BackupUserSettings?,
+    ) {
+        val edit = syncPreferences.edit()
+        if (uploadedFrom == null) {
+            edit.remove("${PREF_SYNCED_SETTINGS}_$userId")
+        } else {
+            edit.putString(
+                "${PREF_SYNCED_SETTINGS}_$userId",
+                SyncUserSettingsDiff.serialize(SyncUserSettingsDiff.afterSync(uploadedFrom, received)),
+            )
+        }
+        edit.apply()
+    }
 
     private fun markSyncSchema(
         userId: Int,

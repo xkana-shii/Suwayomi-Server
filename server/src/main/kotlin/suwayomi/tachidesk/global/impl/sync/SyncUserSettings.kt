@@ -7,6 +7,8 @@ package suwayomi.tachidesk.global.impl.sync
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupUserSettings
 
 /**
@@ -28,3 +30,40 @@ internal fun BackupUserSettings.withoutSyncConnection(): BackupUserSettings =
         syncDataCategories = null,
         syncDataUserSettings = null,
     )
+
+/**
+ * fork: a device uploads only the settings that changed on it since the last sync, so one that was offline for a while
+ * cannot overwrite settings another device changed in the meantime. Compared against what was last synced.
+ */
+internal object SyncUserSettingsDiff {
+    private val json =
+        Json {
+            encodeDefaults = false
+            explicitNulls = false
+        }
+    private val serializer = BackupUserSettings.serializer()
+
+    private fun BackupUserSettings.toObject(): JsonObject = json.encodeToJsonElement(serializer, this) as JsonObject
+
+    private fun JsonObject.toSettings(): BackupUserSettings = json.decodeFromJsonElement(serializer, this)
+
+    /** only the values of [current] that differ from [lastSynced]; everything when nothing was synced yet */
+    fun changed(
+        current: BackupUserSettings,
+        lastSynced: BackupUserSettings?,
+    ): BackupUserSettings {
+        if (lastSynced == null) return current
+        val before = lastSynced.toObject()
+        return JsonObject(current.toObject().filter { (key, value) -> before[key] != value }).toSettings()
+    }
+
+    /** the settings both devices now agree on: what was uploaded, overlaid with what the server answered */
+    fun afterSync(
+        uploadedFrom: BackupUserSettings,
+        received: BackupUserSettings?,
+    ): BackupUserSettings = JsonObject(uploadedFrom.toObject() + (received?.toObject() ?: JsonObject(emptyMap()))).toSettings()
+
+    fun serialize(settings: BackupUserSettings): String = json.encodeToString(serializer, settings)
+
+    fun deserialize(text: String?): BackupUserSettings? = text?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() }
+}
