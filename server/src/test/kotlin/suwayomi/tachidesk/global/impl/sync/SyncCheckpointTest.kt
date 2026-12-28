@@ -178,6 +178,22 @@ class SyncCheckpointTest : ApplicationTest() {
         }
 
     @Test
+    fun `deletions waiting for a server are dropped when the server or the key changes`() =
+        runTest {
+            SyncManager.resetProgressIfServerChanged(userId)
+            SyncYomiSyncService.rememberDeletedManga(listOf("1|/gone"))
+
+            SyncManager.resetProgressIfServerChanged(userId)
+            assertEquals(setOf("1|/gone"), SyncYomiSyncService.pendingDeletedManga(userId))
+
+            userSettings.set(userId, userConfig.syncYomiApiKey, "another-key")
+            SyncManager.resetProgressIfServerChanged(userId)
+            assertEquals(emptySet(), SyncYomiSyncService.pendingDeletedManga(userId))
+            assertEquals(0L, SyncYomiSyncService.syncCursor(userId))
+            userSettings.set(userId, userConfig.syncYomiApiKey, "test-key")
+        }
+
+    @Test
     fun `manga tombstones stay pending until the server reports applying them`() =
         runTest {
             SyncYomiSyncService.rememberDeletedManga(listOf("1|/gone"))

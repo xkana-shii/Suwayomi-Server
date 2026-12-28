@@ -75,6 +75,7 @@ data class SyncData(
 object SyncManager {
     private const val PREF_LAST_PUSHED_AT = "last_pushed_at"
     private const val PREF_SYNCED_SETTINGS = "synced_user_settings"
+    private const val PREF_SERVER_IDENTITY = "server_identity"
 
     // bump to force one full converging sync after a change to how versions are maintained
     private const val PREF_SYNC_SCHEMA = "sync_schema"
@@ -342,6 +343,7 @@ object SyncManager {
             setLastSyncState(userId, SyncState.CreatingBackup(startInstant))
             val chaptersBefore = SyncChapterDownloads.snapshot(userId)
             resetProgressIfDatabaseChanged(userId)
+            resetProgressIfServerChanged(userId)
             val converge = syncPreferences.getInt("${PREF_SYNC_SCHEMA}_$userId", 0) < SYNC_SCHEMA
             val syncMode = if (converge) SyncRestoreMode.CONVERGE else SyncRestoreMode.ADOPT
             val full = converge || SyncYomiSyncService.needsFullSync(userId)
@@ -626,6 +628,42 @@ object SyncManager {
             syncPreferences.edit().putString(key, databaseId).apply()
         }
     }
+
+    /**
+     * fork (Komikku port): the cursor, the deletions waiting to be sent and what was last synced belong to one server and
+     * account. When the host or the API key changes they would be sent to, or measured against, a server that has never
+     * seen them, so the next sync starts over.
+     */
+    internal fun resetProgressIfServerChanged(userId: Int) {
+        val key = "${PREF_SERVER_IDENTITY}_$userId"
+        val identity = serverIdentity(SyncYomiSyncService.syncHost(userId), userConfig.syncYomiApiKey.value(userId))
+        val known = syncPreferences.getString(key, null)
+        if (known == identity) return
+        if (known != null) {
+            logger.info {
+                "The sync server of user $userId changed: dropping the deletions waiting for the old one and syncing everything again"
+            }
+            SyncDeletionQueue.clear(userId)
+            SyncYomiSyncService.forgetSyncProgress(userId)
+            syncPreferences
+                .edit()
+                .remove("${PREF_LAST_PUSHED_AT}_$userId")
+                .remove("${PREF_SYNC_SCHEMA}_$userId")
+                .remove("${PREF_SYNCED_SETTINGS}_$userId")
+                .apply()
+        }
+        syncPreferences.edit().putString(key, identity).apply()
+    }
+
+    /** only a hash of the key is kept */
+    internal fun serverIdentity(
+        host: String,
+        apiKey: String,
+    ): String =
+        java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest("$host\n$apiKey".toByteArray())
+            .joinToString("") { "%02x".format(it) }
 
     private fun hasLibraryEntries(userId: Int): Boolean =
         transaction {

@@ -92,6 +92,11 @@ internal object SyncDeletionQueue {
         }
     }
 
+    /** forgets everything waiting for [userId], of every kind */
+    fun clear(userId: Int) {
+        transaction { SyncPendingDeletionTable.deleteWhere { SyncPendingDeletionTable.user eq userId } }
+    }
+
     fun remove(
         userId: Int,
         kind: String,
