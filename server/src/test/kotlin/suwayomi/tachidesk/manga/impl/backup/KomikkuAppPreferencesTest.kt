@@ -211,7 +211,7 @@ class KomikkuAppPreferencesMappingTest {
     }
 
     @Test
-    fun `the sync service, host, interval and what is synced are carried over, but never the API key`() {
+    fun `the sync service, host, API key, interval and what is synced are carried over`() {
         val user =
             map(
                 int("sync_service", 1),
@@ -220,11 +220,12 @@ class KomikkuAppPreferencesMappingTest {
                 bool("sync_library_entries", true),
                 bool("sync_history", false),
                 bool("sync_appSettings", true),
-                str("connection_sync_client_api_key", "not-copied"),
+                str("connection_sync_client_api_key", " key-from-backup "),
             ).user
 
         assertEquals(true, user.syncWithSyncYomi)
         assertEquals("https://sync.example.test", user.syncYomiHost)
+        assertEquals("key-from-backup", user.syncYomiApiKey)
         assertEquals(6.hours, user.syncInterval)
         assertEquals(true, user.syncDataManga)
         assertEquals(false, user.syncDataHistory)

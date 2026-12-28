@@ -87,9 +87,10 @@ object KomikkuAppPreferences {
         val excludeNotStarted: Boolean? = null,
         val excludeCompleted: Boolean? = null,
         val autoDownloadNewChapters: Boolean? = null,
-        // sync: Komikku's service, host and interval, and what it syncs. The API key is never taken from a backup.
+        // sync: Komikku's service, host, API key and interval, and what it syncs
         val syncWithSyncYomi: Boolean? = null,
         val syncYomiHost: String? = null,
+        val syncYomiApiKey: String? = null,
         val syncInterval: Duration? = null,
         val syncDataManga: Boolean? = null,
         val syncDataCategories: Boolean? = null,
@@ -107,6 +108,7 @@ object KomikkuAppPreferences {
                     autoDownloadNewChapters,
                     syncWithSyncYomi,
                     syncYomiHost,
+                    syncYomiApiKey,
                     syncInterval,
                     syncDataManga,
                     syncDataCategories,
@@ -415,6 +417,7 @@ object KomikkuAppPreferences {
                 syncWithSyncYomi = prefs["sync_service"]?.asInt()?.let { it == SYNC_SERVICE_SYNCYOMI },
                 syncYomiHost = prefs["connection_sync_client_host"]?.asString()?.trim()?.takeIf { it.isNotEmpty() },
                 // Komikku counts minutes and has 0 for off
+                syncYomiApiKey = prefs["connection_sync_client_api_key"]?.asString()?.trim()?.takeIf { it.isNotEmpty() },
                 syncInterval = prefs["sync_interval"]?.asInt()?.takeIf { it >= 0 }?.minutes,
                 syncDataManga = prefs["sync_library_entries"]?.asBoolean(),
                 syncDataCategories = prefs["sync_categories"]?.asBoolean(),
@@ -458,6 +461,7 @@ object KomikkuAppPreferences {
                 excludeCompleted?.let { userConfig.excludeCompleted.set(userId, it) }
                 autoDownloadNewChapters?.let { userConfig.autoDownloadNewChapters.set(userId, it) }
                 syncYomiHost?.let { userConfig.syncYomiHost.set(userId, it) }
+                syncYomiApiKey?.let { userConfig.syncYomiApiKey.set(userId, it) }
                 syncInterval?.let { userConfig.syncInterval.set(userId, it) }
                 syncDataManga?.let { userConfig.syncDataManga.set(userId, it) }
                 syncDataCategories?.let { userConfig.syncDataCategories.set(userId, it) }
@@ -465,7 +469,7 @@ object KomikkuAppPreferences {
                 syncDataTracking?.let { userConfig.syncDataTracking.set(userId, it) }
                 syncDataHistory?.let { userConfig.syncDataHistory.set(userId, it) }
                 syncDataUserSettings?.let { userConfig.syncDataUserSettings.set(userId, it) }
-                // syncing starts only when the API key is already set here: a backup does not bring it
+                // syncing starts only once there is an API key, from the backup or already set here
                 syncWithSyncYomi?.let { wanted ->
                     val keyKnown = userConfig.syncYomiApiKey.value(userId).isNotBlank()
                     userConfig.syncYomiEnabled.set(userId, wanted && keyKnown)
