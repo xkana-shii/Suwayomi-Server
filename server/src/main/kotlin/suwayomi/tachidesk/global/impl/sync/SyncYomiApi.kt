@@ -130,7 +130,9 @@ internal class SyncYomiApi(
     suspend fun merge(
         request: MergeRequest,
         onHeaders: (() -> Unit)? = null,
+        reporter: SyncReporter? = null,
     ): MergeAnswer {
+        reporter?.detail("host", host)
         val headers =
             baseHeaders()
                 .add("X-Sync-Cursor", request.cursor.toString())
@@ -145,14 +147,24 @@ internal class SyncYomiApi(
                 POST(
                     url = "$host/api/sync/v2/merge",
                     headers = headers.build(),
-                    body = BackupRequestBody(request.backup, protoBuf, gzip = true),
+                    body = BackupRequestBody(request.backup, protoBuf, gzip = true, reporter = reporter),
                 ),
                 onHeaders = onHeaders,
+                reporter = reporter,
+                readTimeout = MERGE_READ_TIMEOUT,
+                writeTimeout = MERGE_WRITE_TIMEOUT,
+                // the server may still be merging what it was sent: sending the same library again would only make it slower
+                repeatAfterSent = false,
             )
         if (!answer.isSuccessful) throw rejection(answer)
 
+        reporter?.enter(SyncStage.DECODING, answer.body.size.toLong(), SyncProgressUnit.BYTES)
+        val decodeStart = System.nanoTime()
+        val decoded = decodeAnswer(answer.body)
+        reporter?.detail("decodeMs", ((System.nanoTime() - decodeStart) / 1_000_000).toString())
+
         return MergeAnswer(
-            backup = decodeAnswer(answer.body),
+            backup = decoded,
             cursor = answer.headers["X-Sync-Cursor"]?.toLongOrNull() ?: throw SyncYomiException("Missing X-Sync-Cursor"),
             changed = answer.headers["X-Sync-Changed"]?.toBoolean() ?: true,
             fullRequested = answer.headers["X-Sync-Full-Requested"]?.toBoolean() ?: false,

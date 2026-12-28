@@ -134,7 +134,8 @@ class SyncManagerTest : ApplicationTest() {
             // the (mocked) network failure produced a terminal Error state
             val state = SyncManager.lastSyncState(userId).value
             assertIs<SyncManager.SyncState.Error>(state)
-            assertEquals("Network error", state.message)
+            // the message also names the stage the sync was in
+            assertTrue(state.message.startsWith("Network error"), state.message)
 
             unmockkObject(SyncYomiSyncService)
         }

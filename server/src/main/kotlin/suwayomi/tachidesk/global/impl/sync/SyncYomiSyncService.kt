@@ -9,6 +9,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -64,6 +66,7 @@ object SyncYomiSyncService {
     private const val PREF_FULL_REQUESTED = "full_sync_requested"
     private const val PREF_LAST_FULL_SYNC = "last_full_sync"
     private const val PREF_PENDING_DELETED_CATEGORIES = "pending_deleted_category_uids"
+    private const val PREF_PROGRESS_MARKER = "sync_progress_marker"
     private const val PREF_PENDING_DELETED_CHAPTERS = "pending_deleted_chapter_keys"
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
     private const val PREF_V2_SUPPORTED = "server_supports_v2"
@@ -165,12 +168,16 @@ object SyncYomiSyncService {
                 api.merge(
                     MergeRequest(backup, syncCursor(userId), full, deletedCategories = pendingDeleted),
                     onHeaders = { setSyncState(SyncManager.SyncState.Downloading(startDate)) },
+                    reporter = SyncReporter(userId),
                 )
             } catch (e: SyncYomiException) {
                 reportSyncEvent(userId, SyncEventStatus.SYNC_FAILED, e.code?.let { "Server answered $it" } ?: e.message)
                 throw e
             }
 
+        // the answer arrived and was decoded: only now does the cursor move, and only after the data it stands for is in hand
+        SyncProgress.enter(userId, SyncStage.CHECKPOINT)
+        SyncProgress.detail(userId, "cursor", answer.cursor.toString())
         syncPreferences
             .edit()
             .putLong("${PREF_CURSOR}_$userId", answer.cursor)
@@ -199,7 +206,17 @@ object SyncYomiSyncService {
         private val lastFullSync: Long,
         private val pendingCategories: Set<String>,
     ) {
+        /**
+         * Written before the merge and removed when the sync is over. One that is still there at the next start means the sync
+         * died (the app was killed, the machine lost power) after the cursor moved but maybe before the answer was applied.
+         */
+        fun save() {
+            val values = listOf(cursor.toString(), fullRequested.toString(), lastFullSync.toString()) + pendingCategories
+            syncPreferences.edit().putString("${PREF_PROGRESS_MARKER}_$userId", Json.encodeToString(markerSerializer, values)).apply()
+        }
+
         fun restore() {
+            clearMarker(userId)
             synchronized(pendingDeletionsLock) {
                 syncPreferences
                     .edit()
@@ -210,6 +227,29 @@ object SyncYomiSyncService {
                     .apply()
             }
         }
+    }
+
+    private val markerSerializer = ListSerializer(String.serializer())
+
+    internal fun clearMarker(userId: Int) {
+        syncPreferences.edit().remove("${PREF_PROGRESS_MARKER}_$userId").apply()
+    }
+
+    /** puts the progress back to where an interrupted sync found it, so the changes it may not have applied are received again */
+    internal fun recoverInterrupted(userId: Int): Boolean {
+        val values =
+            syncPreferences.getString("${PREF_PROGRESS_MARKER}_$userId", null)?.let {
+                runCatching { Json.decodeFromString(markerSerializer, it) }.getOrNull()
+            } ?: return false.also { clearMarker(userId) }
+        if (values.size < 3) return false.also { clearMarker(userId) }
+        ProgressSnapshot(
+            userId,
+            values[0].toLongOrNull() ?: 0L,
+            values[1].toBoolean(),
+            values[2].toLongOrNull() ?: 0L,
+            values.drop(3).toSet(),
+        ).restore()
+        return true
     }
 
     internal fun progressSnapshot(userId: Int) =

@@ -319,6 +319,8 @@ object SyncManager {
     ) {
         val startInstant = Clock.System.now()
         setLastSyncState(userId, SyncState.Started(startInstant))
+        SyncProgress.begin(userId)
+        var rollback: SyncYomiSyncService.ProgressSnapshot? = null
 
         try {
             logger.info {
@@ -330,6 +332,9 @@ object SyncManager {
             }
 
             clearSyncingFlags(userId)
+            if (SyncYomiSyncService.recoverInterrupted(userId)) {
+                logger.warn { "The last sync of user $userId did not finish after it had moved its cursor; receiving its changes again" }
+            }
 
             val backupFlags =
                 BackupFlags(
@@ -362,6 +367,8 @@ object SyncManager {
             val backupCategories =
                 BackupCategoryHandler.backup(userId, backupFlags).filter { it.name != Category.DEFAULT_CATEGORY_NAME }
             toWireCategoryOrders(backupCategories, backupMangas)
+            SyncProgress.detail(userId, "manga", backupMangas.size.toString())
+            SyncProgress.detail(userId, "collectMs", (System.currentTimeMillis() - SyncProgress.current(userId)!!.startedAt).toString())
             val currentUserSettings = BackupUserSettingsHandler.backup(backupFlags, userId)?.withoutSyncConnection()
             val lastSyncedSettings =
                 SyncUserSettingsDiff.deserialize(syncPreferences.getString("${PREF_SYNCED_SETTINGS}_$userId", null))
@@ -400,6 +407,8 @@ object SyncManager {
                 )
 
             val progressBefore = SyncYomiSyncService.progressSnapshot(userId)
+            rollback = progressBefore
+            progressBefore.save()
             val result =
                 SyncYomiSyncService.doSync(userId, syncData, full, startInstant) {
                     setLastSyncState(userId, it)
@@ -423,7 +432,10 @@ object SyncManager {
                 SyncKomikkuPreferences.apply(userId, receivedKomikku)
             }
 
+            SyncProgress.enter(userId, SyncStage.COMPARING)
+
             fun complete() {
+                SyncYomiSyncService.clearMarker(userId)
                 markSyncSchema(userId, converge)
                 SyncChapterDownloads.apply(userId, chaptersBefore)
                 rememberSyncedSettings(userId, currentUserSettings, remoteBackup.userSettings?.withoutSyncConnection())
@@ -505,6 +517,7 @@ object SyncManager {
                     syncMode = syncMode,
                 )
             setLastSyncState(userId, SyncState.Restoring(startInstant, restoreId))
+            SyncProgress.enter(userId, SyncStage.APPLYING)
 
             ProtoBackupImport.notifyFlow.first {
                 val restoreState = ProtoBackupImport.getRestoreState(restoreId)
@@ -522,9 +535,12 @@ object SyncManager {
 
             complete()
         } catch (e: CancellationException) {
+            rollback?.restore()
             finishWithError(userId, startInstant, "Cancelled", periodic)
             throw e
         } catch (e: Throwable) {
+            // whatever failed, what the cursor stands for was not applied: the next sync receives it again
+            rollback?.restore()
             logger.error(e) { "Error syncing" }
             if (isConnectivityFailure(e)) connectivityFailures.add(userId) else connectivityFailures.remove(userId)
             finishWithError(userId, startInstant, "${e::class.qualifiedName}: ${e.message}", periodic)
@@ -544,6 +560,7 @@ object SyncManager {
                 // everything modified before this instant reached the server; the next delta starts here
                 if (pushedAt != null) putLong("${PREF_LAST_PUSHED_AT}_$userId", pushedAt.epochSeconds)
             }.apply()
+        SyncProgress.finish(userId)
         setLastSyncState(userId, SyncState.Success(startInstant))
 
         logger.info {
@@ -561,7 +578,8 @@ object SyncManager {
         message: String,
         periodic: Boolean,
     ) {
-        setLastSyncState(userId, SyncState.Error(startInstant, message))
+        val where = SyncProgress.finish(userId, message)
+        setLastSyncState(userId, SyncState.Error(startInstant, if (where.isBlank()) message else "$message ($where)"))
 
         logger.info {
             if (periodic) {
