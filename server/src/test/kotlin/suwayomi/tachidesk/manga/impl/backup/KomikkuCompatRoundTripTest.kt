@@ -13,6 +13,7 @@ import okio.Buffer
 import okio.buffer
 import okio.gzip
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.TestInstance
 import suwayomi.tachidesk.graphql.mutations.MangaMutation
 import suwayomi.tachidesk.manga.impl.backup.proto.BackupCompatStore
+import suwayomi.tachidesk.manga.impl.backup.proto.KomikkuCategorySort
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupExport
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupImport
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
@@ -288,4 +290,62 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
             assertEquals(null, cleared.details.customScore)
             assertEquals(listOf("Other", "Third"), cleared.details.altTitles)
         }
+
+    @Test
+    fun `the sort of a komikku category is restored into the category meta and written back to its flags`() =
+        runTest {
+            // date added (0b00011100), ascending (0b01000000); a descending last read (0b00000100); a sort the WebUI lacks (last update)
+            val input =
+                Backup(
+                    backupCategories =
+                        listOf(
+                            BackupCategory(name = "Added", order = 1, flags = 0b01011100, uid = 1),
+                            BackupCategory(name = "Read", order = 2, flags = 0b00000100, uid = 2),
+                            BackupCategory(name = "Updated", order = 3, flags = 0b00001000, uid = 3),
+                        ),
+                )
+            ProtoBackupImport.restoreLegacy(1, gzip(ProtoBuf.encodeToByteArray(Backup.serializer(), input)).inputStream(), flags = flags)
+
+            val metaByName =
+                transaction {
+                    CategoryTable.selectAll().where { CategoryTable.name inList listOf("Added", "Read", "Updated") }.associate {
+                        it[CategoryTable.name] to
+                            suwayomi.tachidesk.manga.impl.Category
+                                .getCategoryMetaMap(1, it[CategoryTable.id].value)
+                    }
+                }
+            assertEquals("dateAdded", metaByName.getValue("Added")[KomikkuCategorySort.SORT_BY_KEY])
+            assertEquals("false", metaByName.getValue("Added")[KomikkuCategorySort.SORT_DESC_KEY])
+            assertEquals("lastRead", metaByName.getValue("Read")[KomikkuCategorySort.SORT_BY_KEY])
+            assertEquals("true", metaByName.getValue("Read")[KomikkuCategorySort.SORT_DESC_KEY])
+            assertEquals(null, metaByName.getValue("Updated")[KomikkuCategorySort.SORT_BY_KEY])
+
+            val exported =
+                ProtoBackupExport
+                    .createBackup(1, flags)
+                    .use { stream ->
+                        val raw = (okio.Buffer().readFrom(stream) as okio.Source).gzip().buffer().readByteArray()
+                        ProtoBuf.decodeFromByteArray(Backup.serializer(), raw)
+                    }.backupCategories
+                    .associate { it.name to it.flags }
+            assertEquals(0b01011100, exported["Added"])
+            assertEquals(0b00000100, exported["Read"])
+            assertEquals(0b00001000, exported["Updated"])
+        }
+
+    @Test
+    fun `a sort changed in the webui reaches the flags and no sort leaves them alone`() {
+        val webUi = mapOf(KomikkuCategorySort.SORT_BY_KEY to "unreadChapters", KomikkuCategorySort.SORT_DESC_KEY to "true")
+        // the type and direction bits are replaced, the display bits stay
+        assertEquals(0b00001100 or 0b00000011, KomikkuCategorySort.flagsWithSort(0b01011111, webUi))
+        assertEquals(
+            0b01010011,
+            KomikkuCategorySort.flagsWithSort(
+                0b00000011,
+                webUi - KomikkuCategorySort.SORT_DESC_KEY + mapOf(KomikkuCategorySort.SORT_BY_KEY to "totalChapters"),
+            ),
+        )
+        assertEquals(0b00000011, KomikkuCategorySort.flagsWithSort(0b00000011, emptyMap()))
+        assertEquals(null, KomikkuCategorySort.metaFromFlags(0))
+    }
 }

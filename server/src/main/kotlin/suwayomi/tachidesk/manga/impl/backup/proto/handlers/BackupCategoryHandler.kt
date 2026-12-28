@@ -17,6 +17,7 @@ import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.manga.impl.Category
 import suwayomi.tachidesk.manga.impl.Category.modifyCategoriesMetas
 import suwayomi.tachidesk.manga.impl.backup.BackupFlags
+import suwayomi.tachidesk.manga.impl.backup.proto.KomikkuCategorySort
 import suwayomi.tachidesk.manga.impl.backup.proto.SyncRestoreMode
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupCategory
 import suwayomi.tachidesk.manga.impl.category.CategoryTree
@@ -38,12 +39,8 @@ object BackupCategoryHandler {
                     .orderBy(CategoryTable.order to SortOrder.ASC)
                     .toList()
 
-            val categoryToMeta =
-                if (flags.includeClientData) {
-                    Category.getCategoriesMetaMaps(userId, categories.map { it[CategoryTable.id].value })
-                } else {
-                    emptyMap()
-                }
+            val allMeta = Category.getCategoriesMetaMaps(userId, categories.map { it[CategoryTable.id].value })
+            val categoryToMeta = if (flags.includeClientData) allMeta else emptyMap()
 
             val uidById = categories.associate { it[CategoryTable.id].value to it[CategoryTable.uid] }
 
@@ -51,7 +48,8 @@ object BackupCategoryHandler {
                 BackupCategory(
                     it[CategoryTable.name],
                     it[CategoryTable.order],
-                    it[CategoryTable.flags],
+                    // fork (Komikku port): the sort of the WebUI goes into the flags Komikku reads it from
+                    KomikkuCategorySort.flagsWithSort(it[CategoryTable.flags], allMeta[it[CategoryTable.id].value].orEmpty()),
                     it[CategoryTable.version],
                     it[CategoryTable.uid],
                     it[CategoryTable.lastModifiedAt],
@@ -181,7 +179,13 @@ object BackupCategoryHandler {
             categoryIds
                 .zip(backupCategories)
                 .associate { (categoryId, backupCategory) ->
-                    categoryId to backupCategory.meta
+                    // fork (Komikku port): the sort in the flags of a backup that carries none in its meta
+                    val sortFromFlags =
+                        KomikkuCategorySort
+                            .metaFromFlags(backupCategory.flags)
+                            ?.takeIf { KomikkuCategorySort.SORT_BY_KEY !in backupCategory.meta }
+                            .orEmpty()
+                    categoryId to (backupCategory.meta + sortFromFlags)
                 }
 
         modifyCategoriesMetas(userId, metaEntryByCategoryId)
