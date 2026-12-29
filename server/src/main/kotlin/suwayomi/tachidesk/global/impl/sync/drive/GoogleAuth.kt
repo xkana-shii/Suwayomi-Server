@@ -55,14 +55,33 @@ internal object GoogleAuth {
                 ?.bufferedReader()
                 ?.use { it.readText() }
                 ?: File(Injekt.get<ApplicationDirs>().dataRoot, SECRETS_NAME).takeIf { it.isFile }?.readText()
-                ?: return null
-        val root = json.parseToJsonElement(text).jsonObject
-        val section = (root["installed"] ?: root["web"])?.jsonObject ?: return null
+                ?: run {
+                    logger.warn { "Google Drive sync: this build has no client_secrets.json and none is in the data folder" }
+                    return null
+                }
+        val root =
+            runCatching { json.parseToJsonElement(text).jsonObject }.getOrElse {
+                logger.warn { "Google Drive sync: client_secrets.json is not a JSON object (${text.length} characters)" }
+                return null
+            }
+        val section =
+            (root["installed"] ?: root["web"])?.jsonObject ?: run {
+                logger.warn { "Google Drive sync: client_secrets.json has no \"installed\" or \"web\" section, only ${root.keys}" }
+                return null
+            }
 
         fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.content
         return Secrets(
-            clientId = section.text("client_id") ?: return null,
-            clientSecret = section.text("client_secret") ?: return null,
+            clientId =
+                section.text("client_id") ?: run {
+                    logger.warn { "Google Drive sync: client_secrets.json has no client_id, only ${section.keys}" }
+                    return null
+                },
+            clientSecret =
+                section.text("client_secret") ?: run {
+                    logger.warn { "Google Drive sync: client_secrets.json has no client_secret, only ${section.keys}" }
+                    return null
+                },
             authUri = section.text("auth_uri") ?: "https://accounts.google.com/o/oauth2/auth",
             tokenUri = section.text("token_uri") ?: "https://oauth2.googleapis.com/token",
         )
