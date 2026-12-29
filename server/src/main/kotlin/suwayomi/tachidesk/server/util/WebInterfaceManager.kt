@@ -225,10 +225,17 @@ object WebInterfaceManager {
         val originalWebUIRoot = applicationDirs.webUIRoot
         val tempWebUIRoot = applicationDirs.webUIServe
 
-        File(tempWebUIRoot).deleteRecursively()
-        File(tempWebUIRoot).mkdirs()
-
-        File(originalWebUIRoot).copyRecursively(File(tempWebUIRoot), overwrite = true)
+        // fork: sync in place instead of deleting the folder first. The folder is served while it is rebuilt (the
+        // browser opens as soon as the server is up, and an update rebuilds it again), and a missing index.html
+        // showed "The system cannot find the file specified".
+        val servedDir = File(tempWebUIRoot)
+        val originalDir = File(originalWebUIRoot)
+        servedDir.mkdirs()
+        originalDir.copyRecursively(servedDir, overwrite = true)
+        servedDir
+            .walkBottomUp()
+            .filter { it != servedDir && !File(originalDir, it.relativeTo(servedDir).path).exists() }
+            .forEach { it.deleteRecursively() }
 
         logger.debug { "Created servable WebUI directory at: $tempWebUIRoot" }
 
