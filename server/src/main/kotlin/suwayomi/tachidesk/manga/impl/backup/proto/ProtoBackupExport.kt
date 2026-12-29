@@ -27,6 +27,7 @@ import okio.buffer
 import okio.gzip
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import suwayomi.tachidesk.global.impl.GlobalMeta
 import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.manga.impl.MangaSourceDetails
 import suwayomi.tachidesk.manga.impl.backup.BackupFlags
@@ -40,6 +41,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupUserSettingsHan
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExternalLink
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExtraInfo
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupRootCompat
 import suwayomi.tachidesk.server.ApplicationDirs
 import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.util.HAScheduler
@@ -451,7 +453,12 @@ internal fun Backup.withCompat(userId: Int): Backup {
             category.dateModified = it.dateModified
         }
     }
+    // the theme goes both ways: the WebUI's theme replaces Komikku's where the WebUI changed it
+    val (preferences, knownTheme) =
+        KomikkuAppPreferences.preferencesToSend(root.preferences, root.knownTheme, GlobalMeta.getMetaMap(userId))
+    if (knownTheme != root.knownTheme) BackupCompatStore.mergeRoot(userId, BackupRootCompat(knownTheme = knownTheme))
     return copy(
+        backupPreferences = if (backupPreferences.isEmpty()) preferences else backupPreferences,
         backupExtensionStores = root.extensionStores,
         backupSavedSearches = root.savedSearches,
         backupSourceCategories = root.sourceCategories,

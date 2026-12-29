@@ -131,6 +131,8 @@ object BackupCompatStore {
                 sourceCategories = incoming.sourceCategories.ifEmpty { stored.sourceCategories },
                 feeds = incoming.feeds.ifEmpty { stored.feeds },
                 syncItems = incoming.syncItems.ifEmpty { stored.syncItems },
+                preferences = incoming.preferences.ifEmpty { stored.preferences },
+                knownTheme = incoming.knownTheme.ifEmpty { stored.knownTheme },
             )
         if (merged != stored) put(userId, KIND_ROOT, ROOT_KEY, BackupRootCompat.serializer(), merged)
     }

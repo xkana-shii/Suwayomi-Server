@@ -140,6 +140,10 @@ data class BackupRootCompat(
     @ProtoNumber(602) var sourceCategories: List<BackupSourceCategory> = emptyList(),
     @ProtoNumber(610) var feeds: List<BackupFeed> = emptyList(),
     @ProtoNumber(11001) var syncItems: List<BackupSyncItem> = emptyList(),
+    /** the app preferences of the last backup that carried them, sent back with the WebUI's theme (see KomikkuAppPreferences) */
+    @ProtoNumber(104) var preferences: List<BackupPreference> = emptyList(),
+    /** the theme preferences as they were last exchanged with Komikku */
+    @ProtoNumber(20010) var knownTheme: List<BackupPreference> = emptyList(),
 )
 
 /** the manga fields Suwayomi keeps without applying them; stored per user and manga (source + url) */

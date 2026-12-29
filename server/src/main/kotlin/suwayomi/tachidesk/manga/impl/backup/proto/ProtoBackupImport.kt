@@ -25,6 +25,7 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
+import suwayomi.tachidesk.global.impl.GlobalMeta
 import suwayomi.tachidesk.graphql.types.toStatus
 import suwayomi.tachidesk.manga.impl.backup.BackupFlags
 import suwayomi.tachidesk.manga.impl.backup.proto.ProtoBackupValidator.ValidationResult
@@ -375,6 +376,14 @@ object ProtoBackupImport : ProtoBackupBase() {
                 sourceCategories = backup.backupSourceCategories,
                 feeds = backup.backupFeeds,
                 syncItems = backup.syncItems,
+                preferences = backup.backupPreferences,
+                // what the WebUI shows now is what Komikku has, once its theme has been applied
+                knownTheme =
+                    if (flags.includeClientData && backup.backupPreferences.isNotEmpty()) {
+                        KomikkuAppPreferences.themePreferencesOf(GlobalMeta.getMetaMap(userId))
+                    } else {
+                        emptyList()
+                    },
             ),
         )
         if (flags.includeCategories) {

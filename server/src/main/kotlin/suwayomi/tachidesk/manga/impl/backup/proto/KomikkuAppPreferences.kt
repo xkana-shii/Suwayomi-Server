@@ -41,36 +41,100 @@ object KomikkuAppPreferences {
     private const val PURE_BLACK = "pref_theme_dark_amoled_key"
 
     /**
-     * Komikku's theme (by its enum name) to the WebUI theme of the closest colours. A theme with no colour of its
-     * own to match (Monet and Custom follow the wallpaper or a picked colour) leaves the WebUI's theme alone.
+     * Komikku's themes (by enum name) and the WebUI themes of the same colours. Every Komikku theme exists in the WebUI
+     * under its own name, so the link goes both ways. Monet (the wallpaper) and Custom (a picked colour) have no colours
+     * of their own to match and leave the WebUI's theme alone; the deprecated themes are read as their closest one.
      */
     internal val themes: Map<String, String> =
         mapOf(
             "DEFAULT" to "default",
+            "COTTONCANDY" to "cottoncandy",
+            "MOCHA" to "mocha",
+            "CATPPUCCIN" to "catppuccin",
+            "GREEN_APPLE" to "greenapple",
             "LAVENDER" to "lavender",
-            "COTTONCANDY" to "rosegold",
-            "MOCHA" to "dune",
-            "GREEN_APPLE" to "minty miracles",
-            "TEALTURQUOISE" to "forest dew",
-            "MATRIX" to "tree frog green",
-            "CATPPUCCIN" to "veronica",
-            "STRAWBERRY_DAIQUIRI" to "crimson",
-            "DOOM" to "crimson",
-            "PURE_RED" to "crimson",
-            "MIDNIGHT_DUSK" to "bright pink",
-            "HOT_PINK" to "bright pink",
-            "YOTSUBA" to "orange juice",
-            "CLOUDFLARE" to "orange juice",
-            "TAKO" to "orange juice",
-            "YINYANG" to "ying and yang",
-            "MONOCHROME" to "ying and yang",
-            "NORD" to "default",
-            "TIDAL_WAVE" to "default",
-            "TOKYONIGHT" to "default",
-            "SAPPHIRE" to "default",
-            "DARK_BLUE" to "default",
+            "MIDNIGHT_DUSK" to "midnightdusk",
+            "NORD" to "nord",
+            "STRAWBERRY_DAIQUIRI" to "strawberrydaiquiri",
+            "TAKO" to "tako",
+            "TEALTURQUOISE" to "tealturquoise",
+            "TIDAL_WAVE" to "tidalwave",
+            "YINYANG" to "yinyang",
+            "YOTSUBA" to "yotsuba",
+            "TOKYONIGHT" to "tokyonight",
+            "MONOCHROME" to "monochrome",
+            "CLOUDFLARE" to "cloudflare",
+            "DOOM" to "doom",
+            "MATRIX" to "matrix",
+            "SAPPHIRE" to "sapphire",
+            // deprecated in Komikku
+            "DARK_BLUE" to "sapphire",
             "BLUE" to "default",
+            "HOT_PINK" to "midnightdusk",
+            "PURE_RED" to "strawberrydaiquiri",
         )
+
+    /** the WebUI themes by their Komikku theme; the deprecated Komikku themes are never written */
+    private val komikkuThemes: Map<String, String> =
+        themes.entries
+            .filter { it.key !in setOf("DARK_BLUE", "BLUE", "HOT_PINK", "PURE_RED") }
+            .associate { it.value to it.key }
+
+    /** WebUI themes that were replaced by the Komikku one of the same colours; a saved choice may still name them */
+    private val replacedWebUiThemes =
+        mapOf(
+            "rosegold" to "cottoncandy",
+            "bright pink" to "midnightdusk",
+            "minty miracles" to "greenapple",
+            "veronica" to "catppuccin",
+            "forest dew" to "tealturquoise",
+            "crimson" to "strawberrydaiquiri",
+            "montain sunset" to "cottoncandy",
+            "orange juice" to "tako",
+            "ying and yang" to "yinyang",
+        )
+
+    private val themeKeys = listOf(APP_THEME, THEME_MODE, PURE_BLACK)
+
+    /** the theme preferences the WebUI settings stand for; a WebUI theme without a Komikku one gives none */
+    internal fun themePreferencesOf(webUi: Map<String, String>): List<BackupPreference> =
+        listOfNotNull(
+            webUi["webUI_appTheme"]?.let { replacedWebUiThemes[it] ?: it }?.let { komikkuThemes[it] }?.let {
+                BackupPreference(APP_THEME, StringPreferenceValue(it))
+            },
+            webUi["webUI_themeMode"]?.let { mode -> themeModes.entries.firstOrNull { it.value == mode }?.key }?.let {
+                BackupPreference(THEME_MODE, StringPreferenceValue(it))
+            },
+            webUi["webUI_shouldUsePureBlackMode"]?.toBooleanStrictOrNull()?.let {
+                BackupPreference(PURE_BLACK, BooleanPreferenceValue(it))
+            },
+        )
+
+    /**
+     * The preferences to send to Komikku: the ones its last backup carried ([stored]), with the theme replaced by the
+     * WebUI's wherever the WebUI changed it since the theme was last exchanged ([known]). Returns them with the new
+     * [known]; a theme setting seen for the first time is only noted, so that the WebUI's own default never overwrites a
+     * theme Komikku has picked.
+     */
+    fun preferencesToSend(
+        stored: List<BackupPreference>,
+        known: List<BackupPreference>,
+        webUi: Map<String, String>,
+    ): Pair<List<BackupPreference>, List<BackupPreference>> {
+        val current = themePreferencesOf(webUi).associateBy { it.key }
+        val knownByKey = known.associateBy { it.key }
+        val result = stored.associateBy { it.key }.toMutableMap()
+        val newKnown = knownByKey.toMutableMap()
+        themeKeys.forEach { key ->
+            val now = current[key] ?: return@forEach
+            val before = knownByKey[key]
+            if (before != null && before.value != now.value) result[key] = now
+            newKnown[key] = now
+        }
+        // keep the order of the stored preferences, new ones last
+        val ordered = stored.mapNotNull { result[it.key] } + result.values.filter { value -> stored.none { it.key == value.key } }
+        return ordered to newKnown.values.toList()
+    }
 
     private const val SYNC_SERVICE_SYNCYOMI = 1
 

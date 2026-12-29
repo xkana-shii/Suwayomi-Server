@@ -45,22 +45,72 @@ class KomikkuAppPreferencesTest {
         val webUiThemes =
             setOf(
                 "default",
+                "cottoncandy",
+                "mocha",
+                "catppuccin",
+                "greenapple",
                 "lavender",
+                "midnightdusk",
+                "nord",
+                "strawberrydaiquiri",
+                "tako",
+                "tealturquoise",
+                "tidalwave",
+                "yinyang",
+                "yotsuba",
+                "tokyonight",
+                "monochrome",
+                "cloudflare",
+                "doom",
+                "matrix",
+                "sapphire",
                 "dune",
-                "rosegold",
-                "forest dew",
-                "montain sunset",
-                "crimson",
-                "minty miracles",
-                "orange juice",
-                "bright pink",
-                "veronica",
                 "tree frog green",
-                "ying and yang",
             )
         KomikkuAppPreferences.themes.forEach { (komikku, webUi) ->
             assertTrue(webUi in webUiThemes, "$komikku -> $webUi")
         }
+    }
+
+    @Test
+    fun `every current komikku theme is linked both ways`() {
+        val current = KomikkuAppPreferences.themes.filterKeys { it !in setOf("DARK_BLUE", "BLUE", "HOT_PINK", "PURE_RED") }
+        current.forEach { (komikku, webUi) ->
+            val sent = KomikkuAppPreferences.themePreferencesOf(mapOf("webUI_appTheme" to webUi))
+            assertEquals(StringPreferenceValue(komikku), sent.single().value, webUi)
+        }
+        // a WebUI theme that Komikku has no counterpart of is not sent
+        assertTrue(KomikkuAppPreferences.themePreferencesOf(mapOf("webUI_appTheme" to "dune")).isEmpty())
+        // a saved choice of a theme that was replaced by the Komikku one is sent as that one
+        assertEquals(
+            StringPreferenceValue("COTTONCANDY"),
+            KomikkuAppPreferences.themePreferencesOf(mapOf("webUI_appTheme" to "rosegold")).single().value,
+        )
+    }
+
+    @Test
+    fun `the WebUI theme replaces Komikku's only when the WebUI changed it`() {
+        val stored =
+            listOf(
+                BackupPreference("pref_app_theme", StringPreferenceValue("NORD")),
+                BackupPreference("other", StringPreferenceValue("kept")),
+            )
+        val knownNord = listOf(BackupPreference("pref_app_theme", StringPreferenceValue("NORD")))
+
+        // the WebUI still shows what Komikku sent: nothing changes
+        val same = KomikkuAppPreferences.preferencesToSend(stored, knownNord, mapOf("webUI_appTheme" to "nord"))
+        assertEquals(stored, same.first)
+
+        // the WebUI changed it: Komikku gets the new theme and every other preference stays
+        val changed = KomikkuAppPreferences.preferencesToSend(stored, knownNord, mapOf("webUI_appTheme" to "mocha"))
+        assertEquals(StringPreferenceValue("MOCHA"), changed.first.single { it.key == "pref_app_theme" }.value)
+        assertEquals(StringPreferenceValue("kept"), changed.first.single { it.key == "other" }.value)
+        assertEquals(StringPreferenceValue("MOCHA"), changed.second.single { it.key == "pref_app_theme" }.value)
+
+        // nothing exchanged yet: the WebUI's own default never overwrites Komikku's theme
+        val first = KomikkuAppPreferences.preferencesToSend(stored, emptyList(), mapOf("webUI_appTheme" to "default"))
+        assertEquals(stored, first.first)
+        assertEquals(StringPreferenceValue("DEFAULT"), first.second.single().value)
     }
 }
 
