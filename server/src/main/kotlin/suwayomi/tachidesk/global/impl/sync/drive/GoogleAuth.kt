@@ -60,7 +60,7 @@ internal object GoogleAuth {
                     return null
                 }
         val root =
-            runCatching { json.parseToJsonElement(text).jsonObject }.getOrElse {
+            runCatching { json.parseToJsonElement(text.trim().trimStart('\uFEFF')).jsonObject }.getOrElse {
                 logger.warn { "Google Drive sync: client_secrets.json is not a JSON object (${text.length} characters)" }
                 return null
             }
