@@ -49,3 +49,12 @@ object SavedSearchTable : IntIdTable("FORK_SAVED_SEARCH") {
         uniqueIndex(user, sourceId, name)
     }
 }
+
+/** fork (Komikku port): a feed of a source: its latest releases, or the results of one of its saved searches. */
+object FeedTable : IntIdTable("FORK_FEED") {
+    val user = reference("user_id", UserAccountTable, ReferenceOption.CASCADE)
+    val sourceId = long("source")
+    val global = bool("global").default(true)
+    val savedSearch = reference("saved_search", SavedSearchTable, ReferenceOption.CASCADE).nullable()
+    val order = integer("feed_order").default(0)
+}

@@ -31,6 +31,16 @@ data class SavedSearchType(
 
 fun SavedSearches.Item.toType() = SavedSearchType(id, source, name, query, order)
 
+data class FeedType(
+    val id: Int,
+    val source: Long,
+    val global: Boolean,
+    val savedSearchId: Int?,
+    val order: Int,
+)
+
+fun suwayomi.tachidesk.manga.impl.savedsearch.Feeds.Item.toType() = FeedType(id, source, global, savedSearchId, order)
+
 /** What a restored filter list changed from the default one, as the changes a client sends to search with them. */
 @Suppress("UNCHECKED_CAST")
 fun differencesOf(

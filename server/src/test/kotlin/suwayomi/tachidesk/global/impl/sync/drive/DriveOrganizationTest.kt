@@ -3,6 +3,7 @@ package suwayomi.tachidesk.global.impl.sync.drive
 import kotlinx.serialization.protobuf.ProtoBuf
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExtensionStore
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupFeed
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupPreference
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSavedSearch
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSourceCategory
@@ -129,5 +130,17 @@ class DriveOrganizationTest {
             BooleanPreferenceValue(false),
             library().backupPreferences.single().value,
         )
+    }
+
+    @Test
+    fun `a feed reaches the other device and its deletion follows`() {
+        val feed = BackupFeed(5, false, search)
+        val first = sync(Backup(backupFeeds = listOf(feed)))
+        assertEquals(1, library().backupFeeds.size)
+        val other = sync(Backup(), lastSeq = first.seq)
+        assertEquals(listOf(5L), other.answer.backupFeeds.map { it.source })
+
+        sync(Backup(), first.organization, lastSeq = first.seq)
+        assertTrue(library().backupFeeds.isEmpty())
     }
 }

@@ -74,6 +74,7 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
     @AfterEach
     fun tearDown() {
         clearTables(
+            suwayomi.tachidesk.manga.model.table.FeedTable,
             suwayomi.tachidesk.manga.model.table.SavedSearchTable,
             suwayomi.tachidesk.manga.model.table.SourceCategorySourceTable,
             suwayomi.tachidesk.manga.model.table.SourceCategoryTable,
@@ -153,7 +154,15 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
             assertEquals(input.backupSavedSearches, out.backupSavedSearches)
             val category = out.backupSourceCategories.single()
             assertEquals(input.backupSourceCategories.single().copy(id = category.id), category)
-            assertEquals(input.backupFeeds, out.backupFeeds)
+            // the feed shows a saved search, which Suwayomi numbers itself
+            assertEquals(input.backupFeeds.single().copy(savedSearch = null), out.backupFeeds.single().copy(savedSearch = null))
+            assertEquals(
+                "s",
+                out.backupFeeds
+                    .single()
+                    .savedSearch
+                    ?.name,
+            )
             assertEquals(input.syncItems, out.syncItems)
             val manga = out.backupManga.single { it.url == "/compat" }
             val inManga = input.backupManga.single()

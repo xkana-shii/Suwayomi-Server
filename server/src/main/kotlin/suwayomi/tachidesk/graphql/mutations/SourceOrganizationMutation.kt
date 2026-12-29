@@ -146,4 +146,55 @@ class SourceOrganizationMutation {
         SavedSearches.reorder(userId, input.source, input.ids)
         return ReorderSavedSearchesPayload(input.clientMutationId, SavedSearches.list(userId, input.source).map { it.toType() })
     }
+
+    data class AddFeedInput(
+        val clientMutationId: String? = null,
+        val source: Long,
+        val global: Boolean = true,
+        val savedSearchId: Int? = null,
+    )
+
+    data class FeedPayload(
+        val clientMutationId: String? = null,
+        val feed: suwayomi.tachidesk.graphql.types.FeedType,
+    )
+
+    @RequireAuth
+    fun addFeed(
+        @GraphQLIgnore
+        userId: Int,
+        input: AddFeedInput,
+    ): FeedPayload =
+        FeedPayload(
+            input.clientMutationId,
+            suwayomi.tachidesk.manga.impl.savedsearch.Feeds
+                .add(userId, input.source, input.global, input.savedSearchId)
+                .toType(),
+        )
+
+    data class DeleteFeedInput(
+        val clientMutationId: String? = null,
+        val id: Int,
+    )
+
+    data class DeleteFeedPayload(
+        val clientMutationId: String? = null,
+        val feeds: List<suwayomi.tachidesk.graphql.types.FeedType>,
+    )
+
+    @RequireAuth
+    fun deleteFeed(
+        @GraphQLIgnore
+        userId: Int,
+        input: DeleteFeedInput,
+    ): DeleteFeedPayload {
+        suwayomi.tachidesk.manga.impl.savedsearch.Feeds
+            .delete(userId, input.id)
+        return DeleteFeedPayload(
+            input.clientMutationId,
+            suwayomi.tachidesk.manga.impl.savedsearch.Feeds
+                .list(userId)
+                .map { it.toType() },
+        )
+    }
 }

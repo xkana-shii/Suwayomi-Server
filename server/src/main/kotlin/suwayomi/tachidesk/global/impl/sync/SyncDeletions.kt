@@ -145,6 +145,26 @@ internal suspend fun applyDeletions(
     if (flags.includeCategories) deleteCategories(userId, plan.categories)
 }
 
+/**
+ * A library restored from Google Drive replaces this one: what the restored library doesn't hold leaves the library
+ * here (the manga and their data stay on the server). Not remembered as a deletion, as the restore is the news.
+ */
+internal fun removeLibraryMissingFrom(
+    userId: Int,
+    restored: suwayomi.tachidesk.manga.impl.backup.proto.models.Backup,
+) {
+    val keep = restored.backupManga.filter { it.favorite }.mapTo(HashSet()) { mangaTombstoneKey(it.source, it.url) }
+    val missing =
+        transaction {
+            MangaTable
+                .getWithUserData(userId)
+                .select(MangaTable.sourceReference, MangaTable.url)
+                .where { MangaUserTable.inLibrary eq true }
+                .map { it[MangaTable.sourceReference] to it[MangaTable.url] }
+        }.filter { (source, url) -> mangaTombstoneKey(source, url) !in keep }
+    removeFromLibrary(userId, missing.map { (source, url) -> MangaTombstone(source, url, 0) })
+}
+
 private fun isOlderThan(
     tombstoneAt: Long,
     localChangeAt: Long,

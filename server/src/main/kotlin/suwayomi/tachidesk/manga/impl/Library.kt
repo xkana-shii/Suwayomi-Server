@@ -19,6 +19,7 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
+import suwayomi.tachidesk.global.impl.sync.SyncYomiSyncService
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
@@ -59,6 +60,7 @@ object Library {
                     it[MangaUserTable.inLibraryAt] = now.epochSecond
                     it[MangaUserTable.inLibraryAtMillis] = now.nano / 1_000_000
                 }
+                recordInLibrary(userId, mangaId, true)
 
                 if (existingCategories.isEmpty()) {
                     defaultCategories.forEach { category ->
@@ -73,6 +75,19 @@ object Library {
                 handleMangaThumbnail(mangaId)
             }
         }
+    }
+
+    /** Lets a sync through Google Drive know that a manga left the library or came back. */
+    private fun recordInLibrary(
+        userId: Int,
+        mangaId: Int,
+        inLibrary: Boolean,
+    ) {
+        MangaTable
+            .select(MangaTable.sourceReference, MangaTable.url)
+            .where { MangaTable.id eq mangaId }
+            .firstOrNull()
+            ?.let { SyncYomiSyncService.recordMangaInLibrary(userId, it[MangaTable.sourceReference], it[MangaTable.url], inLibrary) }
     }
 
     fun removeMangaFromLibrary(
@@ -91,6 +106,7 @@ object Library {
                 MangaUserTable.update({ MangaUserTable.user eq userId and (MangaUserTable.manga eq mangaId) }) {
                     it[MangaUserTable.inLibrary] = false
                 }
+                recordInLibrary(userId, mangaId, false)
             }.apply {
                 handleMangaThumbnail(mangaId)
             }

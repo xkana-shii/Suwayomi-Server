@@ -125,9 +125,10 @@ internal class DriveMerge(
         val organized = organization.merge(tombstones)
         val settings = DriveSettings(protoBuf, driveRoot, input.local)
         val mergedSettings = settings.merge()
-        val localEntries = LinkedHashMap<String, ByteArray>()
+        // encoded one at a time when its turn comes, so the whole library is not held a second time as bytes
+        val localEntries = LinkedHashMap<String, BackupManga>()
         input.local.backupManga.forEach {
-            localEntries[mangaTombstoneKey(it.source, it.url)] = protoBuf.encodeToByteArray(BackupManga.serializer(), it)
+            localEntries[mangaTombstoneKey(it.source, it.url)] = it
         }
 
         val merged = ByteArrayOutputStream()
@@ -151,9 +152,9 @@ internal class DriveMerge(
             val key = entryKey(RawMessage(bytes))
             if (key in duplicated && !written.add(key)) return@forEach
             waiting -= key
-            write(count(mergeEntry(key, localEntries[key], groups[key] ?: bytes, context)))
+            write(count(mergeEntry(key, localEntries[key]?.let(::encodeManga), groups[key] ?: bytes, context)))
         }
-        waiting.forEach { key -> write(count(mergeEntry(key, localEntries[key], null, context))) }
+        waiting.forEach { key -> write(count(mergeEntry(key, localEntries[key]?.let(::encodeManga), null, context))) }
 
         categories.raw.forEach { merged.writeMessage(FIELD_CATEGORIES, it) }
         merged.writeFields(organized.fields)
@@ -165,7 +166,16 @@ internal class DriveMerge(
         // Everything this server doesn't merge goes back as it was
         val handled =
             setOf(FIELD_MANGA, FIELD_CATEGORIES, FIELD_DELETIONS) + settings.handled +
-                if (organization.enabled) setOf(FIELD_EXTENSION_STORES, FIELD_SAVED_SEARCHES, FIELD_SOURCE_CATEGORIES) else emptySet()
+                if (organization.enabled) {
+                    setOf(
+                        FIELD_EXTENSION_STORES,
+                        FIELD_SAVED_SEARCHES,
+                        FIELD_SOURCE_CATEGORIES,
+                        FIELD_FEEDS,
+                    )
+                } else {
+                    emptySet()
+                }
         driveRoot.fields.filter { it.number !in handled }.forEach {
             merged.write(driveRoot.bytes, it.start, it.end - it.start)
         }
@@ -180,6 +190,7 @@ internal class DriveMerge(
                 backupExtensionStores = organized.answerStores,
                 backupSavedSearches = organized.answerSearches,
                 backupSourceCategories = organized.answerCategories,
+                backupFeeds = organized.answerFeeds,
                 deletions = tombstones.answer.toList(),
             )
         return DriveMergeResult(
@@ -193,6 +204,8 @@ internal class DriveMerge(
             organization = organized.fingerprints,
         )
     }
+
+    private fun encodeManga(manga: BackupManga): ByteArray = protoBuf.encodeToByteArray(BackupManga.serializer(), manga)
 
     private fun count(entry: MergedEntry): MergedEntry {
         when (entry.change) {

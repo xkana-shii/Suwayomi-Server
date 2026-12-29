@@ -16,6 +16,7 @@ import suwayomi.tachidesk.manga.impl.chapter.ChapterBlacklist
 import suwayomi.tachidesk.manga.impl.chapter.ChapterVisibilityService
 import suwayomi.tachidesk.manga.impl.chapter.ScanlatorSettings
 import suwayomi.tachidesk.manga.model.table.BackupCompatTable
+import suwayomi.tachidesk.manga.model.table.FeedTable
 import suwayomi.tachidesk.manga.model.table.MangaSourceDetailsTable
 import suwayomi.tachidesk.manga.model.table.SavedSearchTable
 import suwayomi.tachidesk.manga.model.table.SourceCategorySourceTable
@@ -48,6 +49,7 @@ object ForkSchema {
                 SourceCategoryTable,
                 SourceCategorySourceTable,
                 SavedSearchTable,
+                FeedTable,
             )
         }
         // separate transactions: the blacklist entries are committed before the fillermark data is removed, so an

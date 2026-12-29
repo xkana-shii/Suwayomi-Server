@@ -71,6 +71,7 @@ object SyncYomiSyncService {
     private const val PREF_PROGRESS_MARKER = "sync_progress_marker"
     private const val PREF_PENDING_DELETED_CHAPTERS = "pending_deleted_chapter_keys"
     private const val PREF_PENDING_UNLINKED_TRACKERS = "pending_unlinked_trackers"
+    private const val PREF_PENDING_REMOVED_MANGA = "pending_removed_manga"
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
     private const val PREF_V2_SUPPORTED = "server_supports_v2"
     private val fullSyncInterval = 7.days
@@ -428,6 +429,39 @@ object SyncYomiSyncService {
             syncPreferences
                 .edit()
                 .putStringSet("${PREF_PENDING_UNLINKED_TRACKERS}_$userId", pendingUnlinkedTrackers(userId) + key)
+                .apply()
+        }
+    }
+
+    /** fork: a manga taken out of the library (or put back), which a sync through Google Drive tells the other devices */
+    fun recordMangaInLibrary(
+        userId: Int,
+        sourceId: Long,
+        mangaUrl: String,
+        inLibrary: Boolean,
+    ) {
+        if (!userConfig.syncYomiEnabled.value(userId)) return
+        val key = mangaTombstoneKey(sourceId, mangaUrl)
+        synchronized(pendingDeletionsLock) {
+            val pending = pendingRemovedManga(userId)
+            syncPreferences
+                .edit()
+                .putStringSet("${PREF_PENDING_REMOVED_MANGA}_$userId", if (inLibrary) pending - key else pending + key)
+                .apply()
+        }
+    }
+
+    internal fun pendingRemovedManga(userId: Int): Set<String> =
+        syncPreferences.getStringSet("${PREF_PENDING_REMOVED_MANGA}_$userId", emptySet()).orEmpty().toSet()
+
+    internal fun forgetRemovedManga(
+        userId: Int,
+        keys: Set<String>,
+    ) {
+        synchronized(pendingDeletionsLock) {
+            syncPreferences
+                .edit()
+                .putStringSet("${PREF_PENDING_REMOVED_MANGA}_$userId", pendingRemovedManga(userId) - keys)
                 .apply()
         }
     }

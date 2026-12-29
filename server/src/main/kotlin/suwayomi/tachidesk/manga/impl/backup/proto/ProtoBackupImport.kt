@@ -371,12 +371,13 @@ object ProtoBackupImport : ProtoBackupBase() {
         if (flags.includeClientData) {
             SourceOrganizationBackup.restore(userId, backup.backupSavedSearches, backup.backupSourceCategories)
             SourceOrganizationBackup.restoreExtensionStores(backup.backupExtensionStores)
+            suwayomi.tachidesk.manga.impl.savedsearch.Feeds
+                .restore(userId, backup.backupFeeds)
         }
         BackupCompatStore.mergeRoot(
             userId,
             BackupRootCompat(
                 extensionStores = backup.backupExtensionStores,
-                feeds = backup.backupFeeds,
                 syncItems = backup.syncItems,
                 preferences = backup.backupPreferences,
                 // what the WebUI shows now is what Komikku has, once its theme has been applied

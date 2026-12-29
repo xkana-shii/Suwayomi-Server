@@ -499,6 +499,7 @@ object SyncManager {
 
             applyDeletions(userId, deletionPlan(remoteBackup.deletions), backupFlags)
             if (drive) DriveSyncService.applyOrganization(userId, remoteBackup)
+            if (drive && result.converge && backupFlags.includeManga) removeLibraryMissingFrom(userId, remoteBackup)
 
             val (filteredFavorites, nonFavorites) =
                 filterFavoritesAndNonFavorites(userId, remoteBackup, restoreAll = convergeNow)

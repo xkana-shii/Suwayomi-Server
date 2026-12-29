@@ -19,6 +19,7 @@ import suwayomi.tachidesk.manga.impl.SourceCategories
 import suwayomi.tachidesk.manga.impl.backup.proto.SourceOrganizationBackup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupDeletedItem
+import suwayomi.tachidesk.manga.impl.savedsearch.Feeds
 import suwayomi.tachidesk.manga.impl.savedsearch.SavedSearches
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.TrackRecordTable
@@ -161,9 +162,11 @@ internal object DriveSyncService {
             val pendingChapters = SyncYomiSyncService.pendingDeletedChapters(userId)
             val pendingCategories = SyncYomiSyncService.pendingDeletedCategories(userId)
             val pendingUnlinks = SyncYomiSyncService.pendingUnlinkedTrackers(userId)
+            val pendingRemoved = SyncYomiSyncService.pendingRemovedManga(userId)
             val pending =
                 buildList {
                     pendingChapters.mapTo(this) { BackupDeletedItem(TOMBSTONE_CHAPTER, it) }
+                    pendingRemoved.mapTo(this) { BackupDeletedItem(TOMBSTONE_MANGA, it) }
                     pendingUnlinks.mapTo(this) { BackupDeletedItem(TOMBSTONE_TRACKING, it) }
                     pendingCategories.mapNotNull { it.toLongOrNull() }.mapTo(
                         this,
@@ -199,6 +202,7 @@ internal object DriveSyncService {
             // The Drive file has them now. One queued while this ran stays for the next sync.
             SyncYomiSyncService.forgetSentDeletions(userId, pendingCategories, pendingChapters)
             SyncYomiSyncService.forgetUnlinkedTrackers(userId, pendingUnlinks)
+            SyncYomiSyncService.forgetRemovedManga(userId, pendingRemoved)
             prefs
                 .edit()
                 .putLong(key("seq", userId), result.seq)
@@ -247,6 +251,7 @@ internal object DriveSyncService {
     ) {
         SourceOrganizationBackup.restoreExtensionStores(answer.backupExtensionStores)
         SourceOrganizationBackup.restore(userId, answer.backupSavedSearches, answer.backupSourceCategories)
+        Feeds.restore(userId, answer.backupFeeds)
         answer.deletions.forEach { deletion ->
             when (deletion.kind) {
                 TOMBSTONE_EXTENSION_STORE -> {
@@ -261,6 +266,10 @@ internal object DriveSyncService {
 
                 TOMBSTONE_TRACKING -> {
                     removeTracker(userId, deletion.key)
+                }
+
+                TOMBSTONE_FEED -> {
+                    Feeds.deleteByKey(userId, deletion.key)
                 }
 
                 TOMBSTONE_SOURCE_CATEGORY -> {
@@ -309,6 +318,7 @@ internal object DriveSyncService {
             buildSet {
                 SourceOrganizationBackup.extensionStores(emptyList()).forEach { add("$TOMBSTONE_EXTENSION_STORE|${it.indexUrl}") }
                 SourceOrganizationBackup.savedSearches(userId).forEach { add("$TOMBSTONE_SAVED_SEARCH|${savedSearchKey(it)}") }
+                Feeds.toBackup(userId).forEach { add("$TOMBSTONE_FEED|${Feeds.driveKey(it)}") }
                 SourceOrganizationBackup.sourceCategories(userId).forEach { add("$TOMBSTONE_SOURCE_CATEGORY|${sourceCategoryKey(it.uid)}") }
             }
         writeOrganization("organization_synced", userId, next.filterKeys { it in here })
@@ -399,6 +409,39 @@ internal object DriveSyncService {
             logger.warn(e) { "Failed to write the sync log to Google Drive" }
         }
     }
+
+    /** Deletes the library, its copies and the log from Google Drive, and forgets where this device was. */
+    suspend fun deleteSyncData(userId: Int): Boolean =
+        withContext(Dispatchers.IO) {
+            val deleted = vault(userId).purge()
+            forgetEverything(userId)
+            prefs
+                .edit()
+                .remove(key("organization_synced", userId))
+                .remove(key("organization_next", userId))
+                .apply()
+            deleted
+        }
+
+    /** The library of the Drive file, or of one of its copies, as the file Komikku writes (gzip). */
+    suspend fun downloadCopy(
+        userId: Int,
+        copyId: String?,
+    ): ByteArray =
+        withContext(Dispatchers.IO) {
+            val vault = vault(userId)
+            val file =
+                if (copyId.isNullOrEmpty()) {
+                    vault.main()
+                } else {
+                    vault.copies().firstOrNull { it.id == copyId }
+                } ?: throw java.io.IOException("That file is not on Google Drive")
+            val out = java.io.ByteArrayOutputStream()
+            java.util.zip
+                .GZIPOutputStream(out)
+                .use { it.write(vault.download(file)) }
+            out.toByteArray()
+        }
 
     suspend fun copies(userId: Int): List<DriveFile> = withContext(Dispatchers.IO) { vault(userId).copies() }
 

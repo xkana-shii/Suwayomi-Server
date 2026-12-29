@@ -25,6 +25,15 @@ class SourceOrganizationQuery {
         source: Long? = null,
     ): List<SavedSearchType> = SavedSearches.list(userId, source).map { it.toType() }
 
+    @RequireAuth
+    fun feeds(
+        @GraphQLIgnore
+        userId: Int,
+    ): List<suwayomi.tachidesk.graphql.types.FeedType> =
+        suwayomi.tachidesk.manga.impl.savedsearch.Feeds
+            .list(userId)
+            .map { it.toType() }
+
     /** The filters of a saved search as changes to the default filters of its source, to search with them. */
     @RequireAuth
     suspend fun savedSearchFilters(

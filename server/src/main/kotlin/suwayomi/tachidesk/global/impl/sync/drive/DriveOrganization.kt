@@ -5,18 +5,22 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupDeletedItem
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExtensionStore
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupFeed
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSavedSearch
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSourceCategory
+import suwayomi.tachidesk.manga.impl.savedsearch.Feeds
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 
 internal const val FIELD_EXTENSION_STORES = 106
 internal const val FIELD_SAVED_SEARCHES = 600
 internal const val FIELD_SOURCE_CATEGORIES = 602
+internal const val FIELD_FEEDS = 610
 
 /** Kinds of deletion Komikku writes for these. */
 internal const val TOMBSTONE_EXTENSION_STORE = "ext_store"
 internal const val TOMBSTONE_SAVED_SEARCH = "saved_search"
+internal const val TOMBSTONE_FEED = "feed"
 internal const val TOMBSTONE_SOURCE_CATEGORY = "sy.source_category"
 
 internal fun sourceCategoryKey(uid: Long) = "uid:$uid"
@@ -35,6 +39,7 @@ internal class MergedOrganization(
     val answerStores: List<BackupExtensionStore>,
     val answerSearches: List<BackupSavedSearch>,
     val answerCategories: List<BackupSourceCategory>,
+    val answerFeeds: List<BackupFeed>,
     val driveChanged: Boolean,
     /** What each item looks like in the merged file, to know what a later sync has already seen. */
     val fingerprints: Map<String, String>,
@@ -65,13 +70,14 @@ internal class DriveOrganization(
                 buildSet {
                     local.backupExtensionStores.forEach { add(idOf(TOMBSTONE_EXTENSION_STORE, it.indexUrl)) }
                     local.backupSavedSearches.forEach { add(idOf(TOMBSTONE_SAVED_SEARCH, savedSearchKey(it))) }
+                    local.backupFeeds.forEach { add(idOf(TOMBSTONE_FEED, Feeds.driveKey(it))) }
                     local.backupSourceCategories.forEach { add(idOf(TOMBSTONE_SOURCE_CATEGORY, sourceCategoryKey(it.uid))) }
                 }
             synced.keys
                 .filter { it !in present }
                 .mapNotNull { id ->
                     val kind = id.substringBefore('|')
-                    if (kind in setOf(TOMBSTONE_EXTENSION_STORE, TOMBSTONE_SAVED_SEARCH, TOMBSTONE_SOURCE_CATEGORY)) {
+                    if (kind in setOf(TOMBSTONE_EXTENSION_STORE, TOMBSTONE_SAVED_SEARCH, TOMBSTONE_SOURCE_CATEGORY, TOMBSTONE_FEED)) {
                         BackupDeletedItem(kind = kind, key = id.substringAfter('|'))
                     } else {
                         null
@@ -80,7 +86,7 @@ internal class DriveOrganization(
         }
 
     fun merge(tombstones: DriveTombstones): MergedOrganization {
-        if (!enabled) return MergedOrganization(emptyList(), emptyList(), emptyList(), emptyList(), false, emptyMap())
+        if (!enabled) return MergedOrganization(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), false, emptyMap())
         val fingerprints = LinkedHashMap<String, String>()
         var changed = false
 
@@ -105,19 +111,31 @@ internal class DriveOrganization(
                 ::savedSearchKey,
                 { fingerprint(protoBuf.encodeToByteArray(BackupSavedSearch.serializer(), it)) },
             )
+        val feeds =
+            mergeKeyed(
+                tombstones,
+                TOMBSTONE_FEED,
+                FIELD_FEEDS,
+                local.backupFeeds,
+                BackupFeed.serializer(),
+                Feeds::driveKey,
+                { "1" },
+            )
         val categories = mergeCategories(tombstones)
 
         val fields = mutableListOf<Pair<Int, ByteArray>>()
         stores.bodies.forEach { fields += FIELD_EXTENSION_STORES to it }
         searches.bodies.forEach { fields += FIELD_SAVED_SEARCHES to it }
         categories.raw.forEach { fields += FIELD_SOURCE_CATEGORIES to it }
+        feeds.bodies.forEach { fields += FIELD_FEEDS to it }
+        fingerprints += feeds.fingerprints
         fingerprints += stores.fingerprints
         fingerprints += searches.fingerprints
         categories.values.forEach {
             fingerprints[idOf(TOMBSTONE_SOURCE_CATEGORY, sourceCategoryKey(it.uid))] = "v${it.version}"
         }
-        changed = stores.changed || searches.changed || categories.changed
-        return MergedOrganization(fields, stores.answer, searches.answer, categories.values, changed, fingerprints)
+        changed = stores.changed || searches.changed || feeds.changed || categories.changed
+        return MergedOrganization(fields, stores.answer, searches.answer, categories.values, feeds.answer, changed, fingerprints)
     }
 
     private class Keyed<T>(

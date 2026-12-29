@@ -3,8 +3,12 @@ package suwayomi.tachidesk.global.controller
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.javalin.http.Context
 import io.javalin.http.Handler
+import suwayomi.tachidesk.global.impl.sync.drive.DriveSyncService
 import suwayomi.tachidesk.global.impl.sync.drive.GoogleAuth
+import suwayomi.tachidesk.server.JavalinSetup.Attribute
+import suwayomi.tachidesk.server.JavalinSetup.getAttribute
 import suwayomi.tachidesk.server.serverConfig
+import suwayomi.tachidesk.server.user.requireUser
 import suwayomi.tachidesk.server.util.ServerSubpath
 
 /** Where Google brings the user back to after they signed in. */
@@ -48,6 +52,16 @@ object GoogleDriveController {
                 "<!doctype html><meta charset=utf-8><title>$title</title>" +
                     "<body style=\"font-family:sans-serif;margin:3rem\"><h2>${escape(title)}</h2><p>${escape(text)}</p>",
             )
+        }
+
+    /** The library on Drive, or one of its copies, to keep as a file. */
+    val download =
+        Handler { ctx: Context ->
+            val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+            val bytes = kotlinx.coroutines.runBlocking { DriveSyncService.downloadCopy(userId, ctx.queryParam("copy")) }
+            ctx.header("Content-Disposition", "attachment; filename=\"Suwayomi_drive_copy.proto.gz\"")
+            ctx.contentType("application/gzip")
+            ctx.result(bytes)
         }
 
     private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

@@ -42,6 +42,7 @@ import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExternalLink
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExtraInfo
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupRootCompat
+import suwayomi.tachidesk.manga.impl.savedsearch.Feeds
 import suwayomi.tachidesk.server.ApplicationDirs
 import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.util.HAScheduler
@@ -463,7 +464,7 @@ internal fun Backup.withCompat(userId: Int): Backup {
         // what Suwayomi holds is what counts; what an older restore left in the compat store is only used until then
         backupSavedSearches = SourceOrganizationBackup.savedSearches(userId).ifEmpty { root.savedSearches },
         backupSourceCategories = SourceOrganizationBackup.sourceCategories(userId).ifEmpty { root.sourceCategories },
-        backupFeeds = root.feeds,
+        backupFeeds = Feeds.toBackup(userId).ifEmpty { root.feeds },
         syncItems = root.syncItems,
     )
 }

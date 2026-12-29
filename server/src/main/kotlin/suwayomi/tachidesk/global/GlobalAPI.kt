@@ -21,6 +21,7 @@ object GlobalAPI {
         }
         path("google-drive") {
             get("callback", GoogleDriveController.callback)
+            get("download", GoogleDriveController.download)
         }
         path("webview") {
             get("", WebViewController.webview)

@@ -122,4 +122,21 @@ class GoogleDriveMutation {
         DriveSyncService.restoreCopy(userId, input.copyId)
         return RestoreGoogleDriveCopyPayload(input.clientMutationId)
     }
+
+    data class DeleteGoogleDriveDataInput(
+        val clientMutationId: String? = null,
+    )
+
+    data class DeleteGoogleDriveDataPayload(
+        val clientMutationId: String? = null,
+        val deleted: Boolean,
+    )
+
+    /** Deletes the library, its copies and the log from Google Drive. The visible backups stay. */
+    @RequireAuth
+    suspend fun deleteGoogleDriveData(
+        @GraphQLIgnore
+        userId: Int,
+        input: DeleteGoogleDriveDataInput,
+    ): DeleteGoogleDriveDataPayload = DeleteGoogleDriveDataPayload(input.clientMutationId, DriveSyncService.deleteSyncData(userId))
 }
