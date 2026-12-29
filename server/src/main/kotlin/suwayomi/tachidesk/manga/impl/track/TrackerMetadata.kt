@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import suwayomi.tachidesk.global.impl.GlobalMeta
 import suwayomi.tachidesk.manga.impl.Manga
 import suwayomi.tachidesk.manga.impl.metadata.AniListMetadataProvider
 import suwayomi.tachidesk.manga.impl.metadata.MangaBakaMetadataProvider
@@ -89,6 +90,7 @@ object TrackerMetadata {
     private const val CACHE_MS = 6L * 60 * 60 * 1000
     private const val MAX_CACHED = 300
     private const val PREFERRED_TRACKER_META = "webUI_preferredTrackerId"
+    private const val GLOBAL_PREFERRED_TRACKER_META = "webUI_preferredMetadataTrackerId"
 
     /** the trackers to ask, best first: the manga's preferred one, then the ones with the most metadata */
     private val trackerPriority =
@@ -113,7 +115,8 @@ object TrackerMetadata {
         if (records.isEmpty()) return null
 
         val preferred = Manga.getMangaMetaMap(userId, mangaId)[PREFERRED_TRACKER_META]?.toIntOrNull()
-        val order = (listOfNotNull(preferred) + trackerPriority).distinct().filter { it in records }
+        val globalPreferred = GlobalMeta.getMetaMap(userId)[GLOBAL_PREFERRED_TRACKER_META]?.toIntOrNull()?.takeIf { it > 0 }
+        val order = (listOfNotNull(preferred, globalPreferred) + trackerPriority).distinct().filter { it in records }
         for (trackerId in order) {
             val remoteId = records.getValue(trackerId)
             val key = Triple(mangaId, trackerId, remoteId)
