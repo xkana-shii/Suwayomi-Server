@@ -16,6 +16,7 @@ import suwayomi.tachidesk.manga.impl.chapter.ChapterBlacklist
 import suwayomi.tachidesk.manga.impl.chapter.ChapterVisibilityService
 import suwayomi.tachidesk.manga.impl.chapter.ScanlatorSettings
 import suwayomi.tachidesk.manga.model.table.BackupCompatTable
+import suwayomi.tachidesk.manga.model.table.MangaSourceDetailsTable
 import suwayomi.tachidesk.server.database.migration.helpers.UNLIMITED_TEXT
 import suwayomi.tachidesk.server.database.migration.helpers.toSqlName
 
@@ -37,7 +38,7 @@ object ForkSchema {
         transaction {
             ensureKomikkuPortColumns()
             ensureChapterUserFillermark()
-            SchemaUtils.create(BackupCompatTable, SyncDatabaseIdentityTable)
+            SchemaUtils.create(BackupCompatTable, SyncDatabaseIdentityTable, MangaSourceDetailsTable)
         }
         // separate transactions: the blacklist entries are committed before the fillermark data is removed, so an
         // interrupted start resumes where it stopped

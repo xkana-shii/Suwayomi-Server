@@ -73,7 +73,16 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
 
     @AfterEach
     fun tearDown() {
-        clearTables(BackupCompatTable, CategoryMangaTable, MangaUserTable, ChapterUserTable, ChapterTable, MangaMetaTable, MangaTable)
+        clearTables(
+            suwayomi.tachidesk.manga.model.table.MangaSourceDetailsTable,
+            BackupCompatTable,
+            CategoryMangaTable,
+            MangaUserTable,
+            ChapterUserTable,
+            ChapterTable,
+            MangaMetaTable,
+            MangaTable,
+        )
         transaction { CategoryTable.deleteWhere { CategoryTable.isDefaultCategory neq true } }
     }
 
@@ -290,6 +299,84 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
             assertEquals(null, cleared.details.customAltTitles)
             assertEquals(90, cleared.details.customScore)
             assertEquals(listOf("Other", "Third"), cleared.details.altTitles)
+        }
+
+    @Test
+    fun `the 1_7 details an extension returns are kept shown and exported`() =
+        runTest {
+            val input = Backup(backupManga = listOf(BackupManga(source = 1, url = "/ext", title = "Ext", favorite = true)))
+            ProtoBackupImport.restoreLegacy(1, gzip(ProtoBuf.encodeToByteArray(Backup.serializer(), input)).inputStream(), flags = flags)
+            val mangaId =
+                transaction {
+                    MangaTable
+                        .selectAll()
+                        .where { MangaTable.url eq "/ext" }
+                        .single()[MangaTable.id]
+                        .value
+                }
+
+            val sManga =
+                eu.kanade.tachiyomi.source.model.SManga
+                    .create()
+                    .apply {
+                        url = "/ext"
+                        title = "Ext"
+                        altTitles = listOf(" Honeybee ", "honeybee", "Mitsubachi")
+                        rating =
+                            eu.kanade.tachiyomi.source.model.SManga
+                                .Rating(66, 120)
+                        contentRating = eu.kanade.tachiyomi.source.model.SManga.ContentRating.Teen
+                        originalLanguage = "ja"
+                        externalLinks =
+                            listOf(
+                                eu.kanade.tachiyomi.source.model.SManga
+                                    .ExternalLink("Site", "https://example.test"),
+                            )
+                        stats =
+                            eu.kanade.tachiyomi.source.model.SManga
+                                .Stats(views = 5)
+                    }
+            suwayomi.tachidesk.manga.impl.MangaSourceDetails
+                .store(mangaId, sManga)
+
+            val details =
+                suwayomi.tachidesk.manga.impl.MangaSourceDetails
+                    .load(listOf(mangaId))
+                    .getValue(mangaId)
+            assertEquals(listOf("Honeybee", "Mitsubachi"), details.altTitles)
+            assertEquals(66, details.score)
+            assertEquals(1, details.contentRating)
+            val shown =
+                suwayomi.tachidesk.graphql.types.MangaKomikkuDetailsType
+                    .of(mangaId, null, details)
+            assertEquals(120, shown.votes)
+            assertEquals(5L, shown.views)
+
+            val exported =
+                ProtoBackupExport
+                    .createBackup(1, flags)
+                    .use { stream ->
+                        val raw = (okio.Buffer().readFrom(stream) as okio.Source).gzip().buffer().readByteArray()
+                        ProtoBuf.decodeFromByteArray(Backup.serializer(), raw)
+                    }.backupManga
+                    .single { it.url == "/ext" }
+            assertEquals(listOf("Honeybee", "Mitsubachi"), exported.altTitles)
+            assertEquals(66, exported.score)
+            assertEquals("ja", exported.originalLanguage)
+
+            // a later fetch that carries nothing drops the stored details
+            suwayomi.tachidesk.manga.impl.MangaSourceDetails
+                .store(
+                    mangaId,
+                    eu.kanade.tachiyomi.source.model.SManga
+                        .create()
+                        .apply { url = "/ext" },
+                )
+            assertEquals(
+                null,
+                suwayomi.tachidesk.manga.impl.MangaSourceDetails
+                    .load(listOf(mangaId))[mangaId],
+            )
         }
 
     @Test

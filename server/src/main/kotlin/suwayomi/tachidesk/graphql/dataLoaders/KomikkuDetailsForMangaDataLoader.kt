@@ -16,6 +16,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.graphql.server.getAttribute
 import suwayomi.tachidesk.graphql.server.primitives.inIds
 import suwayomi.tachidesk.graphql.types.MangaKomikkuDetailsType
+import suwayomi.tachidesk.manga.impl.MangaSourceDetails
 import suwayomi.tachidesk.manga.impl.backup.proto.BackupCompatStore
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.server.JavalinSetup
@@ -40,7 +41,8 @@ class KomikkuDetailsForMangaDataLoader : KotlinDataLoader<Int, MangaKomikkuDetai
                                     BackupCompatStore.mangaKey(it[MangaTable.sourceReference], it[MangaTable.url])
                             }
                     val compat = BackupCompatStore.getManga(userId, keyById.values)
-                    ids.map { MangaKomikkuDetailsType.of(it, keyById[it]?.let(compat::get)) }
+                    val source = MangaSourceDetails.load(ids)
+                    ids.map { MangaKomikkuDetailsType.of(it, keyById[it]?.let(compat::get), source[it]) }
                 }
             }
         }

@@ -8,6 +8,7 @@
 package suwayomi.tachidesk.graphql.types
 
 import com.expediagroup.graphql.generator.annotations.GraphQLDescription
+import suwayomi.tachidesk.manga.impl.MangaSourceDetails
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMangaCompat
 
 data class MangaExternalLinkType(
@@ -51,26 +52,32 @@ data class MangaKomikkuDetailsType(
     val includedLanguages: List<String>,
 ) {
     companion object {
+        /** What the extension of the source gave wins; the data of a backup or sync fills what it did not give. */
         fun of(
             mangaId: Int,
             compat: BackupMangaCompat?,
+            source: MangaSourceDetails.Payload? = null,
         ): MangaKomikkuDetailsType =
             MangaKomikkuDetailsType(
                 mangaId = mangaId,
-                altTitles = compat?.altTitles.orEmpty(),
+                altTitles = source?.altTitles?.takeIf { it.isNotEmpty() } ?: compat?.altTitles.orEmpty(),
                 customAltTitles = compat?.customAltTitles,
-                banner = compat?.banner,
-                language = compat?.language,
-                originalLanguage = compat?.originalLanguage,
-                contentRating = compat?.contentRating,
-                score = compat?.score,
+                banner = source?.banner ?: compat?.banner,
+                language = source?.language ?: compat?.language,
+                originalLanguage = source?.originalLanguage ?: compat?.originalLanguage,
+                contentRating = source?.contentRating ?: compat?.contentRating,
+                score = source?.score ?: compat?.score,
                 customScore = compat?.customScore,
-                votes = compat?.votes,
-                views = compat?.views,
-                likes = compat?.likes,
-                followers = compat?.followers,
-                externalLinks = compat?.externalLinks.orEmpty().map { MangaExternalLinkType(it.label, it.url, it.language) },
-                extraInfo = compat?.extraInfo.orEmpty().map { MangaExtraInfoType(it.label, it.value) },
+                votes = source?.votes ?: compat?.votes,
+                views = source?.views ?: compat?.views,
+                likes = source?.likes ?: compat?.likes,
+                followers = source?.followers ?: compat?.followers,
+                externalLinks =
+                    source?.externalLinks?.takeIf { it.isNotEmpty() }?.map { MangaExternalLinkType(it.label, it.url, it.language) }
+                        ?: compat?.externalLinks.orEmpty().map { MangaExternalLinkType(it.label, it.url, it.language) },
+                extraInfo =
+                    source?.extraInfo?.takeIf { it.isNotEmpty() }?.map { MangaExtraInfoType(it.label, it.value) }
+                        ?: compat?.extraInfo.orEmpty().map { MangaExtraInfoType(it.label, it.value) },
                 includedLanguages = compat?.includedLanguages.orEmpty(),
             )
     }

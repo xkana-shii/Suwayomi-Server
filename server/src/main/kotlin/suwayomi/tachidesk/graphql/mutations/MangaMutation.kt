@@ -35,6 +35,7 @@ import suwayomi.tachidesk.manga.impl.Library
 import suwayomi.tachidesk.manga.impl.LocalMangaDetailsService
 import suwayomi.tachidesk.manga.impl.Manga
 import suwayomi.tachidesk.manga.impl.MangaList
+import suwayomi.tachidesk.manga.impl.MangaSourceDetails
 import suwayomi.tachidesk.manga.impl.backup.proto.BackupCompatStore
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupMangaCompat
 import suwayomi.tachidesk.manga.impl.update.IUpdater
@@ -655,7 +656,11 @@ class MangaMutation {
                         .first(),
                 )
             }
-        return UpdateMangaKomikkuDetailsPayload(input.clientMutationId, MangaKomikkuDetailsType.of(input.id, compat), manga)
+        return UpdateMangaKomikkuDetailsPayload(
+            input.clientMutationId,
+            MangaKomikkuDetailsType.of(input.id, compat, MangaSourceDetails.load(listOf(input.id))[input.id]),
+            manga,
+        )
     }
 
     data class SetMangaMetaInput(

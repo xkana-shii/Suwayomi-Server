@@ -28,6 +28,7 @@ import okio.gzip
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.global.model.table.UserAccountTable
+import suwayomi.tachidesk.manga.impl.MangaSourceDetails
 import suwayomi.tachidesk.manga.impl.backup.BackupFlags
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupCategoryHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupGlobalMetaHandler
@@ -37,6 +38,8 @@ import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupSettingsHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupSourceHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.handlers.BackupUserSettingsHandler
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExternalLink
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExtraInfo
 import suwayomi.tachidesk.server.ApplicationDirs
 import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.util.HAScheduler
@@ -393,7 +396,26 @@ internal fun Backup.withCompat(userId: Int): Backup {
     val root = BackupCompatStore.getRoot(userId)
     val mangaCompat =
         BackupCompatStore.getManga(userId, backupManga.map { BackupCompatStore.mangaKey(it.source, it.url) })
+    val sourceDetails = MangaSourceDetails.byKey()
     backupManga.forEach { manga ->
+        // what the extension gave for a manga Komikku never sent
+        sourceDetails[BackupCompatStore.mangaKey(manga.source, manga.url)]?.let { source ->
+            if (manga.altTitles.isEmpty()) manga.altTitles = source.altTitles
+            if (manga.banner == null) manga.banner = source.banner
+            if (manga.language == null) manga.language = source.language
+            if (manga.originalLanguage == null) manga.originalLanguage = source.originalLanguage
+            if (manga.contentRating == null) manga.contentRating = source.contentRating
+            if (manga.score == null) manga.score = source.score
+            if (manga.votes == null) manga.votes = source.votes
+            if (manga.views == null) manga.views = source.views
+            if (manga.likes == null) manga.likes = source.likes
+            if (manga.followers == null) manga.followers = source.followers
+            if (manga.externalLinks.isEmpty()) {
+                manga.externalLinks =
+                    source.externalLinks.map { BackupExternalLink(it.label, it.url, it.language) }
+            }
+            if (manga.extraInfo.isEmpty()) manga.extraInfo = source.extraInfo.map { BackupExtraInfo(it.label, it.value) }
+        }
         val compat = mangaCompat[BackupCompatStore.mangaKey(manga.source, manga.url)] ?: return@forEach
         manga.favoriteModifiedAt = compat.favoriteModifiedAt
         manga.nextUpdate = compat.nextUpdate

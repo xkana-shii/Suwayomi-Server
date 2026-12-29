@@ -249,6 +249,8 @@ object Manga {
         sManga: SManga,
     ): SManga {
         val mangaId = mangaEntry[MangaTable.id].value
+        // fork (Komikku port): the tachiyomix 1.7 details of the extension, kept beside the manga
+        MangaSourceDetails.store(mangaId, sManga)
         // fork: user/provider metadata overrides take precedence over the source
         val mangaMeta = getSharedMetadataOverrides(mangaId)
         val metadataMode = mangaMeta[METADATA_MODE_KEY] ?: MODE_SOURCE
