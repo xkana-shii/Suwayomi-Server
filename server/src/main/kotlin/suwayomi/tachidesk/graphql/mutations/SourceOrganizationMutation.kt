@@ -197,4 +197,25 @@ class SourceOrganizationMutation {
                 .map { it.toType() },
         )
     }
+
+    data class ReorderFeedsInput(
+        val clientMutationId: String? = null,
+        val ids: List<Int>,
+    )
+
+    @RequireAuth
+    fun reorderFeeds(
+        @GraphQLIgnore
+        userId: Int,
+        input: ReorderFeedsInput,
+    ): DeleteFeedPayload {
+        suwayomi.tachidesk.manga.impl.savedsearch.Feeds
+            .reorder(userId, input.ids)
+        return DeleteFeedPayload(
+            input.clientMutationId,
+            suwayomi.tachidesk.manga.impl.savedsearch.Feeds
+                .list(userId)
+                .map { it.toType() },
+        )
+    }
 }
