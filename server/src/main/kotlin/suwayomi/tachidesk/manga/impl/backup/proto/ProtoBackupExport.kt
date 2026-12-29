@@ -459,9 +459,10 @@ internal fun Backup.withCompat(userId: Int): Backup {
     if (knownTheme != root.knownTheme) BackupCompatStore.mergeRoot(userId, BackupRootCompat(knownTheme = knownTheme))
     return copy(
         backupPreferences = if (backupPreferences.isEmpty()) preferences else backupPreferences,
-        backupExtensionStores = root.extensionStores,
-        backupSavedSearches = root.savedSearches,
-        backupSourceCategories = root.sourceCategories,
+        backupExtensionStores = SourceOrganizationBackup.extensionStores(root.extensionStores),
+        // what Suwayomi holds is what counts; what an older restore left in the compat store is only used until then
+        backupSavedSearches = SourceOrganizationBackup.savedSearches(userId).ifEmpty { root.savedSearches },
+        backupSourceCategories = SourceOrganizationBackup.sourceCategories(userId).ifEmpty { root.sourceCategories },
         backupFeeds = root.feeds,
         syncItems = root.syncItems,
     )

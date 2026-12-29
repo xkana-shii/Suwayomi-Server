@@ -33,6 +33,8 @@ data class BackupSavedSearch(
     @ProtoNumber(2) val query: String = "",
     @ProtoNumber(3) val filterList: String = "",
     @ProtoNumber(4) val source: Long = 0,
+    // Komikku's own number: the position among the saved searches of the source
+    @ProtoNumber(5) val order: Long = 0,
 )
 
 @Serializable

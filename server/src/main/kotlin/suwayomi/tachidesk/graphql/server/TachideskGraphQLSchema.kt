@@ -37,6 +37,7 @@ import suwayomi.tachidesk.graphql.mutations.MetadataMutation
 import suwayomi.tachidesk.graphql.mutations.ScanlatorSettingsMutation
 import suwayomi.tachidesk.graphql.mutations.SettingsMutation
 import suwayomi.tachidesk.graphql.mutations.SourceMutation
+import suwayomi.tachidesk.graphql.mutations.SourceOrganizationMutation
 import suwayomi.tachidesk.graphql.mutations.SyncMutation
 import suwayomi.tachidesk.graphql.mutations.TrackMutation
 import suwayomi.tachidesk.graphql.mutations.UpdateMutation
@@ -55,6 +56,7 @@ import suwayomi.tachidesk.graphql.queries.KoreaderSyncQuery
 import suwayomi.tachidesk.graphql.queries.MangaQuery
 import suwayomi.tachidesk.graphql.queries.MetaQuery
 import suwayomi.tachidesk.graphql.queries.SettingsQuery
+import suwayomi.tachidesk.graphql.queries.SourceOrganizationQuery
 import suwayomi.tachidesk.graphql.queries.SourceQuery
 import suwayomi.tachidesk.graphql.queries.SyncQuery
 import suwayomi.tachidesk.graphql.queries.TrackQuery
@@ -126,6 +128,7 @@ object GraphQLSchemaProvider {
                         TopLevelObject(MetaQuery()),
                         TopLevelObject(SettingsQuery()),
                         TopLevelObject(SourceQuery()),
+                        TopLevelObject(SourceOrganizationQuery()),
                         TopLevelObject(SyncQuery()),
                         TopLevelObject(TrackQuery()),
                         TopLevelObject(UpdateQuery()),
@@ -151,6 +154,7 @@ object GraphQLSchemaProvider {
                         TopLevelObject(SettingsMutation()),
                         TopLevelObject(SyncMutation()),
                         TopLevelObject(SourceMutation()),
+                        TopLevelObject(SourceOrganizationMutation()),
                         TopLevelObject(TrackMutation()),
                         TopLevelObject(UpdateMutation()),
                         TopLevelObject(UserMutation()),

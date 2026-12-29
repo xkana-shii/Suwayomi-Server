@@ -368,12 +368,14 @@ object ProtoBackupImport : ProtoBackupBase() {
         backup: Backup,
         flags: BackupFlags,
     ) {
+        if (flags.includeClientData) {
+            SourceOrganizationBackup.restore(userId, backup.backupSavedSearches, backup.backupSourceCategories)
+            SourceOrganizationBackup.restoreExtensionStores(backup.backupExtensionStores)
+        }
         BackupCompatStore.mergeRoot(
             userId,
             BackupRootCompat(
                 extensionStores = backup.backupExtensionStores,
-                savedSearches = backup.backupSavedSearches,
-                sourceCategories = backup.backupSourceCategories,
                 feeds = backup.backupFeeds,
                 syncItems = backup.syncItems,
                 preferences = backup.backupPreferences,

@@ -74,6 +74,9 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
     @AfterEach
     fun tearDown() {
         clearTables(
+            suwayomi.tachidesk.manga.model.table.SavedSearchTable,
+            suwayomi.tachidesk.manga.model.table.SourceCategorySourceTable,
+            suwayomi.tachidesk.manga.model.table.SourceCategoryTable,
             suwayomi.tachidesk.manga.model.table.MangaSourceDetailsTable,
             BackupCompatTable,
             CategoryMangaTable,
@@ -145,9 +148,11 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
                     ProtoBuf.decodeFromByteArray(Backup.serializer(), raw)
                 }
 
-            assertEquals(input.backupExtensionStores, out.backupExtensionStores)
+            // extension repositories are Suwayomi's own: only the address is taken from a backup, never the key
+            assertEquals(emptyList(), out.backupExtensionStores)
             assertEquals(input.backupSavedSearches, out.backupSavedSearches)
-            assertEquals(input.backupSourceCategories, out.backupSourceCategories)
+            val category = out.backupSourceCategories.single()
+            assertEquals(input.backupSourceCategories.single().copy(id = category.id), category)
             assertEquals(input.backupFeeds, out.backupFeeds)
             assertEquals(input.syncItems, out.syncItems)
             val manga = out.backupManga.single { it.url == "/compat" }
