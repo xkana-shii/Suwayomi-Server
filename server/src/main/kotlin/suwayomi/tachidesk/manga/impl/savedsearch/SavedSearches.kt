@@ -113,6 +113,20 @@ object SavedSearches {
             SavedSearchTable.deleteWhere { (SavedSearchTable.id eq id) and (SavedSearchTable.user eq userId) } > 0
         }
 
+    /** Removes the search another device deleted; nothing is remembered. */
+    fun deleteByKey(
+        userId: Int,
+        name: String,
+        source: Long,
+    ) {
+        transaction {
+            SavedSearchTable.deleteWhere {
+                (SavedSearchTable.user eq userId) and (SavedSearchTable.sourceId eq source) and
+                    (SavedSearchTable.name eq name)
+            }
+        }
+    }
+
     fun rename(
         userId: Int,
         id: Int,

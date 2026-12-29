@@ -15,6 +15,8 @@ internal class DriveSyncRequest(
     val deviceId: String,
     /** The restore this device is level with; see [DriveFile.generation]. */
     val generation: String,
+    /** What each extension store, saved search and source category looked like at this device's last sync. */
+    val organization: Map<String, String> = emptyMap(),
 )
 
 internal class DriveSyncResult(
@@ -23,6 +25,8 @@ internal class DriveSyncResult(
     /** The number of the upload this device is level with once it applied [answer]. */
     val seq: Long,
     val counts: DriveMergeCounts,
+    /** What each extension store, saved search and source category looks like in the file now. */
+    val organization: Map<String, String> = emptyMap(),
 )
 
 /** Merges a library with the Drive file and uploads the result, starting over whenever the file changed meanwhile. */
@@ -53,18 +57,19 @@ internal class DriveSync(
                         seq = seq,
                         now = vault.now,
                         compareAll = request.compareAll,
+                        organization = request.organization,
                     ),
                     protoBuf,
                 ).merge()
             if (main != null && !merge.driveChanged) {
-                return DriveSyncResult(merge.answer, main, main.seq, merge.counts)
+                return DriveSyncResult(merge.answer, main, main.seq, merge.counts, merge.organization)
             }
             if (!announced) beforeUpload()
             announced = true
             main?.let { vault.keepCopy(it) }
             if (vault.isUnchanged(main)) {
                 val uploaded = vault.upload(main, merge.merged, seq, main?.generation.orEmpty(), request.deviceId)
-                return DriveSyncResult(merge.answer, uploaded, seq, merge.counts)
+                return DriveSyncResult(merge.answer, uploaded, seq, merge.counts, merge.organization)
             }
         }
         throw DriveBusyException()

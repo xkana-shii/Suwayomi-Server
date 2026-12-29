@@ -17,7 +17,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private class FakeStorage : DriveStorage {
+internal class FakeStorage : DriveStorage {
     var clock = 1_000_000L
     override val now: Long get() = clock
     val files = LinkedHashMap<String, Pair<DriveFile, ByteArray>>()

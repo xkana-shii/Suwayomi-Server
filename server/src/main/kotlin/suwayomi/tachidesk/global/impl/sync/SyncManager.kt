@@ -498,6 +498,7 @@ object SyncManager {
             }
 
             applyDeletions(userId, deletionPlan(remoteBackup.deletions), backupFlags)
+            if (drive) DriveSyncService.applyOrganization(userId, remoteBackup)
 
             val (filteredFavorites, nonFavorites) =
                 filterFavoritesAndNonFavorites(userId, remoteBackup, restoreAll = convergeNow)
@@ -517,6 +518,7 @@ object SyncManager {
             val hasSourceChanges = remoteBackup.backupSources != backup.backupSources
 
             if (!hasMangaChanges && !hasCategoryChanges && !hasSourceChanges) {
+                if (drive) DriveSyncService.commitOrganization(userId)
                 complete()
                 return
             }
@@ -556,6 +558,7 @@ object SyncManager {
                 return
             }
 
+            if (drive) DriveSyncService.commitOrganization(userId)
             complete()
         } catch (e: CancellationException) {
             rollback?.restore()

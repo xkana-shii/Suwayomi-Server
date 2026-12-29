@@ -45,6 +45,8 @@ internal data class DriveOptions(
     val chapters: Boolean = true,
     val tracking: Boolean = true,
     val history: Boolean = true,
+    /** The extension stores, saved searches and source categories. */
+    val sourceOrganization: Boolean = true,
 )
 
 internal class DriveMergeInput(
@@ -63,6 +65,8 @@ internal class DriveMergeInput(
     val now: Long,
     /** Also sends back copies that differ at the same version, for a device whose last sync may not have finished. */
     val compareAll: Boolean = false,
+    /** What each extension store, saved search and source category looked like when this device last synced. */
+    val organization: Map<String, String> = emptyMap(),
 )
 
 /** What a sync changed, for the log. */
@@ -81,6 +85,8 @@ internal class DriveMergeResult(
     /** Whether [merged] holds anything the Drive file didn't. */
     val driveChanged: Boolean,
     val counts: DriveMergeCounts,
+    /** What each extension store, saved search and source category looks like in [merged]. */
+    val organization: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -94,10 +100,11 @@ internal class DriveMerge(
 ) {
     private val options = input.options
     private val driveRoot = RawMessage(input.drive)
+    private val organization = DriveOrganization(protoBuf, driveRoot, input.local, input.organization, options.sourceOrganization)
     private val tombstones =
         DriveTombstones(
             stored = driveRoot.messages(FIELD_DELETIONS).map { protoBuf.decodeFromByteArray(BackupDeletedItem.serializer(), it) },
-            pending = input.pending,
+            pending = input.pending + organization.deletedHere,
             lastSeq = input.lastSeq,
             seq = input.seq,
             now = input.now,
@@ -115,6 +122,7 @@ internal class DriveMerge(
         driveEntries.forEach { entryKey(RawMessage(it)).let { key -> if (!seen.add(key)) duplicated += key } }
 
         val categories = mergeCategories()
+        val organized = organization.merge(tombstones)
         val localEntries = LinkedHashMap<String, ByteArray>()
         input.local.backupManga.forEach {
             localEntries[mangaTombstoneKey(it.source, it.url)] = protoBuf.encodeToByteArray(BackupManga.serializer(), it)
@@ -146,11 +154,14 @@ internal class DriveMerge(
         waiting.forEach { key -> write(count(mergeEntry(key, localEntries[key], null, context))) }
 
         categories.raw.forEach { merged.writeMessage(FIELD_CATEGORIES, it) }
+        merged.writeFields(organized.fields)
         tombstones.remaining().forEach {
             merged.writeMessage(FIELD_DELETIONS, protoBuf.encodeToByteArray(BackupDeletedItem.serializer(), it))
         }
         // Everything this server doesn't merge goes back as it was
-        val handled = setOf(FIELD_MANGA, FIELD_CATEGORIES, FIELD_DELETIONS)
+        val handled =
+            setOf(FIELD_MANGA, FIELD_CATEGORIES, FIELD_DELETIONS) +
+                if (organization.enabled) setOf(FIELD_EXTENSION_STORES, FIELD_SAVED_SEARCHES, FIELD_SOURCE_CATEGORIES) else emptySet()
         driveRoot.fields.filter { it.number !in handled }.forEach {
             merged.write(driveRoot.bytes, it.start, it.end - it.start)
         }
@@ -159,14 +170,19 @@ internal class DriveMerge(
             Backup(
                 backupManga = answerEntries.map { protoBuf.decodeFromByteArray(BackupManga.serializer(), it) },
                 backupCategories = if (options.categories) categories.values else emptyList(),
+                backupExtensionStores = organized.answerStores,
+                backupSavedSearches = organized.answerSearches,
+                backupSourceCategories = organized.answerCategories,
                 deletions = tombstones.answer.toList(),
             )
         return DriveMergeResult(
             merged = merged.toByteArray(),
             answer = answer,
             driveChanged =
-                added + updated + removed > 0 || tombstones.changed || categories.driveChanged || duplicated.isNotEmpty(),
+                added + updated + removed > 0 || tombstones.changed || categories.driveChanged || organized.driveChanged ||
+                    duplicated.isNotEmpty(),
             counts = DriveMergeCounts(added, updated, removed, received),
+            organization = organized.fingerprints,
         )
     }
 

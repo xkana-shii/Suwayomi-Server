@@ -168,6 +168,16 @@ object SourceCategories {
         remember(userId, uid)
     }
 
+    /** Removes the group another device deleted; nothing is remembered. */
+    fun deleteByUid(
+        userId: Int,
+        uid: Long,
+    ) {
+        transaction {
+            SourceCategoryTable.deleteWhere { (SourceCategoryTable.user eq userId) and (SourceCategoryTable.uid eq uid) }
+        }
+    }
+
     /** Puts the groups in the order of [ids]. */
     fun reorder(
         userId: Int,

@@ -8,8 +8,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.protobuf.ProtoBuf
 import suwayomi.tachidesk.global.impl.sync.SyncManager
 import suwayomi.tachidesk.global.impl.sync.SyncYomiSyncService
+import suwayomi.tachidesk.manga.impl.SourceCategories
+import suwayomi.tachidesk.manga.impl.backup.proto.SourceOrganizationBackup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupDeletedItem
+import suwayomi.tachidesk.manga.impl.savedsearch.SavedSearches
+import suwayomi.tachidesk.server.serverConfig
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.security.SecureRandom
@@ -172,6 +176,7 @@ internal object DriveSyncService {
                         compareAll = seq(userId) == 0L,
                         deviceId = deviceId(userId),
                         generation = prefs.getString(key("generation", userId), "").orEmpty(),
+                        organization = readOrganization("organization_synced", userId),
                     ),
                 )
 
@@ -182,10 +187,83 @@ internal object DriveSyncService {
                 .putLong(key("seq", userId), result.seq)
                 .putString(key("file_id", userId), result.file.id)
                 .apply()
+            writeOrganization("organization_next", userId, result.organization)
             record(userId, vault, result.seq, DriveLogEntry.KIND_SYNC, result.counts)
 
             SyncYomiSyncService.SyncResult(result.answer, changed = true, protocolV2 = true)
         }
+
+    private val organizationJson = kotlinx.serialization.json.Json
+
+    private fun readOrganization(
+        name: String,
+        userId: Int,
+    ): Map<String, String> =
+        prefs.getString(key(name, userId), null)?.let {
+            try {
+                organizationJson.decodeFromString<Map<String, String>>(it)
+            } catch (e: kotlinx.serialization.SerializationException) {
+                emptyMap()
+            }
+        } ?: emptyMap()
+
+    private fun writeOrganization(
+        name: String,
+        userId: Int,
+        value: Map<String, String>,
+    ) {
+        prefs.edit().putString(key(name, userId), organizationJson.encodeToString(value)).apply()
+    }
+
+    /**
+     * Applies what the sync brought for the extension stores, saved searches and source categories: the ones another
+     * device added or changed, and the ones it deleted. Extension stores only add the address of a repository, and
+     * nothing is installed from them.
+     */
+    fun applyOrganization(
+        userId: Int,
+        answer: Backup,
+    ) {
+        SourceOrganizationBackup.restoreExtensionStores(answer.backupExtensionStores)
+        SourceOrganizationBackup.restore(userId, answer.backupSavedSearches, answer.backupSourceCategories)
+        answer.deletions.forEach { deletion ->
+            when (deletion.kind) {
+                TOMBSTONE_EXTENSION_STORE -> {
+                    serverConfig.extensionStores.value = serverConfig.extensionStores.value.filterNot { it == deletion.key }
+                }
+
+                TOMBSTONE_SAVED_SEARCH -> {
+                    val separator = deletion.key.lastIndexOf('|')
+                    val source = deletion.key.substring(separator + 1).toLongOrNull()
+                    if (separator > 0 && source != null) SavedSearches.deleteByKey(userId, deletion.key.substring(0, separator), source)
+                }
+
+                TOMBSTONE_SOURCE_CATEGORY -> {
+                    deletion.key
+                        .removePrefix("uid:")
+                        .toLongOrNull()
+                        ?.let { SourceCategories.deleteByUid(userId, it) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Remembers what the extension stores, saved searches and source categories looked like in the synced file, for the
+     * ones this server really has now: what an answer could not apply is not taken for deleted at the next sync.
+     */
+    fun commitOrganization(userId: Int) {
+        val next = readOrganization("organization_next", userId)
+        if (next.isEmpty() && prefs.getString(key("organization_next", userId), null) == null) return
+        val here =
+            buildSet {
+                SourceOrganizationBackup.extensionStores(emptyList()).forEach { add("$TOMBSTONE_EXTENSION_STORE|${it.indexUrl}") }
+                SourceOrganizationBackup.savedSearches(userId).forEach { add("$TOMBSTONE_SAVED_SEARCH|${savedSearchKey(it)}") }
+                SourceOrganizationBackup.sourceCategories(userId).forEach { add("$TOMBSTONE_SOURCE_CATEGORY|${sourceCategoryKey(it.uid)}") }
+            }
+        writeOrganization("organization_synced", userId, next.filterKeys { it in here })
+        prefs.edit().remove(key("organization_next", userId)).apply()
+    }
 
     /** Brings the library of the Drive file here as it is, once the user agreed to the restore another device made. */
     private fun useRestored(
