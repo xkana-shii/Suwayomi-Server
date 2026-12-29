@@ -3,8 +3,10 @@ package suwayomi.tachidesk.global.impl.sync.drive
 import kotlinx.serialization.protobuf.ProtoBuf
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupExtensionStore
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupPreference
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSavedSearch
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupSourceCategory
+import suwayomi.tachidesk.manga.impl.backup.proto.models.BooleanPreferenceValue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -107,5 +109,25 @@ class DriveOrganizationTest {
         sync(Backup(backupExtensionStores = listOf(store.copy(iconUrl = "https://repo.test/icon.png"))))
         sync(Backup(backupExtensionStores = listOf(store)), lastSeq = 1)
         assertEquals("https://repo.test/icon.png", library().backupExtensionStores.single().iconUrl)
+    }
+
+    @Test
+    fun `settings changed on one device replace Drive's and the others stay`() {
+        sync(
+            Backup(
+                meta = mapOf("webUI_a" to "1", "webUI_b" to "1"),
+                backupPreferences = listOf(BackupPreference("pref_x", BooleanPreferenceValue(true))),
+            ),
+        )
+        val second = sync(Backup(meta = mapOf("webUI_b" to "2")), lastSeq = 1)
+        assertEquals(mapOf("webUI_a" to "1", "webUI_b" to "2"), library().meta)
+        assertEquals(mapOf("webUI_a" to "1", "webUI_b" to "1"), second.answer.meta)
+        assertEquals(listOf("pref_x"), second.answer.backupPreferences.map { it.key })
+
+        sync(Backup(backupPreferences = listOf(BackupPreference("pref_x", BooleanPreferenceValue(false)))), lastSeq = 2)
+        assertEquals(
+            BooleanPreferenceValue(false),
+            library().backupPreferences.single().value,
+        )
     }
 }

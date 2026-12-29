@@ -14,10 +14,12 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.statements.toExecutable
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jsoup.Jsoup
+import suwayomi.tachidesk.global.impl.sync.SyncYomiSyncService
 import suwayomi.tachidesk.manga.impl.category.SmartCategories
 import suwayomi.tachidesk.manga.impl.track.tracker.DeletableTracker
 import suwayomi.tachidesk.manga.impl.track.tracker.TrackerManager
@@ -29,6 +31,7 @@ import suwayomi.tachidesk.manga.model.dataclass.TrackSearchDataClass
 import suwayomi.tachidesk.manga.model.dataclass.TrackerDataClass
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.ChapterUserTable
+import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.TrackRecordTable
 import suwayomi.tachidesk.manga.model.table.TrackRecordTable.finishDate
 import suwayomi.tachidesk.manga.model.table.TrackRecordTable.lastChapterRead
@@ -319,8 +322,21 @@ object Track {
             tracker.delete(userId, recordDb.toTrack())
         }
 
-        transaction {
-            TrackRecordTable.deleteWhere { TrackRecordTable.id eq recordId and (TrackRecordTable.user eq userId) }
+        val manga =
+            transaction {
+                TrackRecordTable.deleteWhere { TrackRecordTable.id eq recordId and (TrackRecordTable.user eq userId) }
+                MangaTable
+                    .select(MangaTable.sourceReference, MangaTable.url)
+                    .where { MangaTable.id eq recordDb[TrackRecordTable.mangaId].value }
+                    .firstOrNull()
+            }
+        manga?.let {
+            SyncYomiSyncService.rememberUnlinkedTracker(
+                userId,
+                it[MangaTable.sourceReference],
+                it[MangaTable.url],
+                recordDb[TrackRecordTable.trackerId],
+            )
         }
         SmartCategories.syncManga(userId, listOf(recordDb[TrackRecordTable.mangaId].value))
     }

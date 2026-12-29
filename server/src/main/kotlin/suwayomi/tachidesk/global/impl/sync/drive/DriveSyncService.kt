@@ -6,13 +6,22 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.protobuf.ProtoBuf
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.select
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.global.impl.sync.SyncManager
+import suwayomi.tachidesk.global.impl.sync.SyncProgress
+import suwayomi.tachidesk.global.impl.sync.SyncStage
 import suwayomi.tachidesk.global.impl.sync.SyncYomiSyncService
 import suwayomi.tachidesk.manga.impl.SourceCategories
 import suwayomi.tachidesk.manga.impl.backup.proto.SourceOrganizationBackup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.Backup
 import suwayomi.tachidesk.manga.impl.backup.proto.models.BackupDeletedItem
 import suwayomi.tachidesk.manga.impl.savedsearch.SavedSearches
+import suwayomi.tachidesk.manga.model.table.MangaTable
+import suwayomi.tachidesk.manga.model.table.TrackRecordTable
 import suwayomi.tachidesk.server.serverConfig
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -113,6 +122,7 @@ internal object DriveSyncService {
             val backup = PreSyncBackup.create(userId)
 
             setSyncState(SyncManager.SyncState.Downloading(startDate))
+            SyncProgress.enter(userId, SyncStage.DOWNLOADING)
             val vault = vault(userId)
             val main = vault.main()
             val generation = main?.generation.orEmpty()
@@ -150,9 +160,11 @@ internal object DriveSyncService {
 
             val pendingChapters = SyncYomiSyncService.pendingDeletedChapters(userId)
             val pendingCategories = SyncYomiSyncService.pendingDeletedCategories(userId)
+            val pendingUnlinks = SyncYomiSyncService.pendingUnlinkedTrackers(userId)
             val pending =
                 buildList {
                     pendingChapters.mapTo(this) { BackupDeletedItem(TOMBSTONE_CHAPTER, it) }
+                    pendingUnlinks.mapTo(this) { BackupDeletedItem(TOMBSTONE_TRACKING, it) }
                     pendingCategories.mapNotNull { it.toLongOrNull() }.mapTo(
                         this,
                     ) { BackupDeletedItem(TOMBSTONE_CATEGORY, categoryKey(it)) }
@@ -162,10 +174,14 @@ internal object DriveSyncService {
                 DriveSync(
                     vault = vault,
                     protoBuf = protoBuf,
-                    onMerge = { setSyncState(SyncManager.SyncState.Merging(startDate)) },
+                    onMerge = {
+                        setSyncState(SyncManager.SyncState.Merging(startDate))
+                        SyncProgress.enter(userId, SyncStage.DECODING)
+                    },
                     beforeUpload = {
                         saveVisibleBackup(vault, backup)
                         setSyncState(SyncManager.SyncState.Uploading(startDate))
+                        SyncProgress.enter(userId, SyncStage.UPLOADING)
                     },
                 ).run(
                     DriveSyncRequest(
@@ -182,12 +198,17 @@ internal object DriveSyncService {
 
             // The Drive file has them now. One queued while this ran stays for the next sync.
             SyncYomiSyncService.forgetSentDeletions(userId, pendingCategories, pendingChapters)
+            SyncYomiSyncService.forgetUnlinkedTrackers(userId, pendingUnlinks)
             prefs
                 .edit()
                 .putLong(key("seq", userId), result.seq)
                 .putString(key("file_id", userId), result.file.id)
                 .apply()
             writeOrganization("organization_next", userId, result.organization)
+            SyncProgress.detail(userId, "driveAdded", result.counts.added.toString())
+            SyncProgress.detail(userId, "driveUpdated", result.counts.updated.toString())
+            SyncProgress.detail(userId, "driveRemoved", result.counts.removed.toString())
+            SyncProgress.detail(userId, "driveReceived", result.counts.received.toString())
             record(userId, vault, result.seq, DriveLogEntry.KIND_SYNC, result.counts)
 
             SyncYomiSyncService.SyncResult(result.answer, changed = true, protocolV2 = true)
@@ -238,12 +259,41 @@ internal object DriveSyncService {
                     if (separator > 0 && source != null) SavedSearches.deleteByKey(userId, deletion.key.substring(0, separator), source)
                 }
 
+                TOMBSTONE_TRACKING -> {
+                    removeTracker(userId, deletion.key)
+                }
+
                 TOMBSTONE_SOURCE_CATEGORY -> {
                     deletion.key
                         .removePrefix("uid:")
                         .toLongOrNull()
                         ?.let { SourceCategories.deleteByUid(userId, it) }
                 }
+            }
+        }
+    }
+
+    /** Takes off the tracker another device unlinked from a manga; nothing is sent to the tracker. */
+    private fun removeTracker(
+        userId: Int,
+        key: String,
+    ) {
+        val separator = key.lastIndexOf('\u001f')
+        val manga = key.substring(0, maxOf(separator, 0))
+        val tracker = key.substring(separator + 1).toIntOrNull()
+        val sourceId = manga.substringBefore('|').toLongOrNull()
+        if (separator <= 0 || tracker == null || sourceId == null) return
+        val url = manga.substringAfter('|')
+        transaction {
+            val id =
+                MangaTable
+                    .select(MangaTable.id)
+                    .where { (MangaTable.sourceReference eq sourceId) and (MangaTable.url eq url) }
+                    .firstOrNull()
+                    ?.get(MangaTable.id)
+                    ?.value ?: return@transaction
+            TrackRecordTable.deleteWhere {
+                (TrackRecordTable.user eq userId) and (TrackRecordTable.mangaId eq id) and (TrackRecordTable.trackerId eq tracker)
             }
         }
     }

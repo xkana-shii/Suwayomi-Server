@@ -70,6 +70,7 @@ object SyncYomiSyncService {
     private const val PREF_PENDING_DELETED_CATEGORIES = "pending_deleted_category_uids"
     private const val PREF_PROGRESS_MARKER = "sync_progress_marker"
     private const val PREF_PENDING_DELETED_CHAPTERS = "pending_deleted_chapter_keys"
+    private const val PREF_PENDING_UNLINKED_TRACKERS = "pending_unlinked_trackers"
     private const val PREF_V2_PROBED_HOST = "v2_probed_host"
     private const val PREF_V2_SUPPORTED = "server_supports_v2"
     private val fullSyncInterval = 7.days
@@ -410,6 +411,38 @@ object SyncYomiSyncService {
                 .edit()
                 .putStringSet("${PREF_PENDING_DELETED_CATEGORIES}_$userId", pendingDeletedCategories(userId) - categories)
                 .putStringSet("${PREF_PENDING_DELETED_CHAPTERS}_$userId", pendingDeletedChapters(userId) - chapters)
+                .apply()
+        }
+    }
+
+    /** fork: a tracker taken off a manga, which a sync through Google Drive has to tell the other devices */
+    fun rememberUnlinkedTracker(
+        userId: Int,
+        sourceId: Long,
+        mangaUrl: String,
+        trackerId: Int,
+    ) {
+        if (!userConfig.syncYomiEnabled.value(userId)) return
+        val key = "${mangaTombstoneKey(sourceId, mangaUrl)}\u001f$trackerId"
+        synchronized(pendingDeletionsLock) {
+            syncPreferences
+                .edit()
+                .putStringSet("${PREF_PENDING_UNLINKED_TRACKERS}_$userId", pendingUnlinkedTrackers(userId) + key)
+                .apply()
+        }
+    }
+
+    internal fun pendingUnlinkedTrackers(userId: Int): Set<String> =
+        syncPreferences.getStringSet("${PREF_PENDING_UNLINKED_TRACKERS}_$userId", emptySet()).orEmpty().toSet()
+
+    internal fun forgetUnlinkedTrackers(
+        userId: Int,
+        keys: Set<String>,
+    ) {
+        synchronized(pendingDeletionsLock) {
+            syncPreferences
+                .edit()
+                .putStringSet("${PREF_PENDING_UNLINKED_TRACKERS}_$userId", pendingUnlinkedTrackers(userId) - keys)
                 .apply()
         }
     }

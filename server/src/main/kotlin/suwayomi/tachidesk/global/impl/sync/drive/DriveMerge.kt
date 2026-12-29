@@ -123,6 +123,8 @@ internal class DriveMerge(
 
         val categories = mergeCategories()
         val organized = organization.merge(tombstones)
+        val settings = DriveSettings(protoBuf, driveRoot, input.local)
+        val mergedSettings = settings.merge()
         val localEntries = LinkedHashMap<String, ByteArray>()
         input.local.backupManga.forEach {
             localEntries[mangaTombstoneKey(it.source, it.url)] = protoBuf.encodeToByteArray(BackupManga.serializer(), it)
@@ -155,12 +157,14 @@ internal class DriveMerge(
 
         categories.raw.forEach { merged.writeMessage(FIELD_CATEGORIES, it) }
         merged.writeFields(organized.fields)
+        merged.writeFields(mergedSettings.fields)
+        mergedSettings.encoded.forEach { merged.write(it) }
         tombstones.remaining().forEach {
             merged.writeMessage(FIELD_DELETIONS, protoBuf.encodeToByteArray(BackupDeletedItem.serializer(), it))
         }
         // Everything this server doesn't merge goes back as it was
         val handled =
-            setOf(FIELD_MANGA, FIELD_CATEGORIES, FIELD_DELETIONS) +
+            setOf(FIELD_MANGA, FIELD_CATEGORIES, FIELD_DELETIONS) + settings.handled +
                 if (organization.enabled) setOf(FIELD_EXTENSION_STORES, FIELD_SAVED_SEARCHES, FIELD_SOURCE_CATEGORIES) else emptySet()
         driveRoot.fields.filter { it.number !in handled }.forEach {
             merged.write(driveRoot.bytes, it.start, it.end - it.start)
@@ -170,6 +174,9 @@ internal class DriveMerge(
             Backup(
                 backupManga = answerEntries.map { protoBuf.decodeFromByteArray(BackupManga.serializer(), it) },
                 backupCategories = if (options.categories) categories.values else emptyList(),
+                meta = mergedSettings.answer.meta,
+                userSettings = mergedSettings.answer.userSettings,
+                backupPreferences = mergedSettings.answer.backupPreferences,
                 backupExtensionStores = organized.answerStores,
                 backupSavedSearches = organized.answerSearches,
                 backupSourceCategories = organized.answerCategories,
@@ -180,6 +187,7 @@ internal class DriveMerge(
             answer = answer,
             driveChanged =
                 added + updated + removed > 0 || tombstones.changed || categories.driveChanged || organized.driveChanged ||
+                    mergedSettings.driveChanged ||
                     duplicated.isNotEmpty(),
             counts = DriveMergeCounts(added, updated, removed, received),
             organization = organized.fingerprints,
