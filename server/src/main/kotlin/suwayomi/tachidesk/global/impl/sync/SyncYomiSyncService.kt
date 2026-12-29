@@ -57,6 +57,8 @@ object SyncYomiSyncService {
         val backup: Backup?,
         val changed: Boolean,
         val protocolV2: Boolean,
+        // fork: the answer is the whole library to adopt, not changes to merge (a restored Google Drive copy)
+        val converge: Boolean = false,
     )
 
     private const val DEVICE_NAME = "Suwayomi Server"
@@ -393,6 +395,21 @@ object SyncYomiSyncService {
             syncPreferences
                 .edit()
                 .putStringSet("${PREF_PENDING_DELETED_CATEGORIES}_$userId", pendingDeletedCategories(userId) + uid.toString())
+                .apply()
+        }
+    }
+
+    /** fork: drops deletions another sync service has delivered, keeping those queued while it ran */
+    internal fun forgetSentDeletions(
+        userId: Int,
+        categories: Set<String>,
+        chapters: Set<String>,
+    ) {
+        synchronized(pendingDeletionsLock) {
+            syncPreferences
+                .edit()
+                .putStringSet("${PREF_PENDING_DELETED_CATEGORIES}_$userId", pendingDeletedCategories(userId) - categories)
+                .putStringSet("${PREF_PENDING_DELETED_CHAPTERS}_$userId", pendingDeletedChapters(userId) - chapters)
                 .apply()
         }
     }

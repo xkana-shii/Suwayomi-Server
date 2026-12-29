@@ -23,3 +23,6 @@ scripts/zulu*
 scripts/electron-*
 scripts/rcedit-*
 scripts/resources/*.so
+
+# Google OAuth client for Drive sync, written by CI from a GitHub secret
+server/src/main/resources/client_secrets.json

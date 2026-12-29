@@ -25,6 +25,8 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
+import suwayomi.tachidesk.global.impl.sync.drive.DriveOptions
+import suwayomi.tachidesk.global.impl.sync.drive.DriveSyncService
 import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.graphql.types.StartSyncResult
 import suwayomi.tachidesk.manga.impl.Category
@@ -354,7 +356,9 @@ object SyncManager {
             resetProgressIfServerChanged(userId)
             val converge = syncPreferences.getInt("${PREF_SYNC_SCHEMA}_$userId", 0) < SYNC_SCHEMA
             val syncMode = if (converge) SyncRestoreMode.CONVERGE else SyncRestoreMode.ADOPT
-            val full = converge || SyncYomiSyncService.needsFullSync(userId)
+            val drive = DriveSyncService.selected(userId)
+            // Google Drive has no cursor to continue from: it is merged with everything this server holds
+            val full = converge || drive || SyncYomiSyncService.needsFullSync(userId)
             if (converge) {
                 logger.info { "Full converging sync for user $userId: adopting server versions" }
             }
@@ -410,9 +414,28 @@ object SyncManager {
             rollback = progressBefore
             progressBefore.save()
             val result =
-                SyncYomiSyncService.doSync(userId, syncData, full, startInstant) {
-                    setLastSyncState(userId, it)
+                if (drive) {
+                    DriveSyncService.doSync(
+                        userId,
+                        backup,
+                        DriveOptions(
+                            libraryEntries = backupFlags.includeManga,
+                            categories = backupFlags.includeCategories,
+                            chapters = backupFlags.includeChapters,
+                            tracking = backupFlags.includeTracking,
+                            history = backupFlags.includeHistory,
+                        ),
+                        startInstant,
+                        firstSync = syncPreferences.getLong("last_sync_timestamp_$userId", 0) == 0L,
+                    ) { setLastSyncState(userId, it) }
+                } else {
+                    SyncYomiSyncService.doSync(userId, syncData, full, startInstant) {
+                        setLastSyncState(userId, it)
+                    }
                 }
+            // a restored Google Drive copy replaces what this server holds
+            val convergeNow = converge || result.converge
+            val restoreMode = if (convergeNow) SyncRestoreMode.CONVERGE else syncMode
             val remoteBackup = result.backup
 
             if (remoteBackup == null) {
@@ -477,7 +500,7 @@ object SyncManager {
             applyDeletions(userId, deletionPlan(remoteBackup.deletions), backupFlags)
 
             val (filteredFavorites, nonFavorites) =
-                filterFavoritesAndNonFavorites(userId, remoteBackup, restoreAll = converge)
+                filterFavoritesAndNonFavorites(userId, remoteBackup, restoreAll = convergeNow)
             updateNonFavorites(userId, nonFavorites)
             clearSyncingFlags(userId)
 
@@ -514,7 +537,7 @@ object SyncManager {
                     userId = userId,
                     backup = newSyncData.copy(userSettings = newSyncData.userSettings?.withoutSyncConnection()),
                     flags = backupFlags,
-                    syncMode = syncMode,
+                    syncMode = restoreMode,
                 )
             setLastSyncState(userId, SyncState.Restoring(startInstant, restoreId))
             SyncProgress.enter(userId, SyncStage.APPLYING)
@@ -649,7 +672,12 @@ object SyncManager {
      */
     internal fun resetProgressIfServerChanged(userId: Int) {
         val key = "${PREF_SERVER_IDENTITY}_$userId"
-        val identity = serverIdentity(SyncYomiSyncService.syncHost(userId), userConfig.syncYomiApiKey.value(userId))
+        val identity =
+            if (DriveSyncService.selected(userId)) {
+                serverIdentity("google-drive", "")
+            } else {
+                serverIdentity(SyncYomiSyncService.syncHost(userId), userConfig.syncYomiApiKey.value(userId))
+            }
         val known = syncPreferences.getString(key, null)
         if (known == identity) return
         if (known != null) {

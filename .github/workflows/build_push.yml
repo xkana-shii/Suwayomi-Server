@@ -47,6 +47,15 @@ jobs:
           mkdir -p ~/.gradle
           cp .github/runner-files/ci-gradle.properties ~/.gradle/gradle.properties
 
+      - name: Write client_secrets.json
+        env:
+          CLIENT_SECRETS: ${{ secrets.GOOGLE_CLIENT_SECRETS_JSON }}
+        working-directory: master
+        run: |
+          if [ -n "$CLIENT_SECRETS" ]; then
+            printf '%s' "$CLIENT_SECRETS" > server/src/main/resources/client_secrets.json
+          fi
+
       - name: Build Jar
         env:
           ProductBuildType: "Preview"

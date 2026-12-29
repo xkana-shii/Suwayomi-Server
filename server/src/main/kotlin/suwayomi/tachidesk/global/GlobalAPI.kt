@@ -10,6 +10,7 @@ package suwayomi.tachidesk.global
 import io.javalin.apibuilder.ApiBuilder.get
 import io.javalin.apibuilder.ApiBuilder.path
 import io.javalin.apibuilder.ApiBuilder.ws
+import suwayomi.tachidesk.global.controller.GoogleDriveController
 import suwayomi.tachidesk.global.controller.SettingsController
 import suwayomi.tachidesk.global.controller.WebViewController
 
@@ -17,6 +18,9 @@ object GlobalAPI {
     fun defineEndpoints() {
         path("settings") {
             get("about", SettingsController.about)
+        }
+        path("google-drive") {
+            get("callback", GoogleDriveController.callback)
         }
         path("webview") {
             get("", WebViewController.webview)
