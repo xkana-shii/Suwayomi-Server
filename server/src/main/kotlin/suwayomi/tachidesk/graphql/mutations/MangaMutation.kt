@@ -614,8 +614,6 @@ class MangaMutation {
         val id: Int,
         @GraphQLDescription("The user's alternative titles; null removes the edit and shows the ones of the source again")
         val customAltTitles: List<String>? = null,
-        @GraphQLDescription("The user's score from 0 to 100; null removes the edit")
-        val customScore: Int? = null,
     )
 
     data class UpdateMangaKomikkuDetailsPayload(
@@ -630,7 +628,6 @@ class MangaMutation {
         userId: Int,
         input: UpdateMangaKomikkuDetailsInput,
     ): UpdateMangaKomikkuDetailsPayload {
-        require(input.customScore == null || input.customScore in 0..100) { "The score has to be from 0 to 100" }
         val titles =
             input.customAltTitles
                 ?.map { it.trim() }
@@ -642,8 +639,8 @@ class MangaMutation {
                 val key = BackupCompatStore.mangaKey(row[MangaTable.sourceReference], row[MangaTable.url])
                 val updated =
                     (BackupCompatStore.getManga(userId, listOf(key))[key] ?: BackupMangaCompat()).apply {
+                        // the score only comes from the site, so a score Komikku sent stays as it is
                         customAltTitles = titles
-                        customScore = input.customScore
                     }
                 BackupCompatStore.putManga(userId, key, updated)
                 updated

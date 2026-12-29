@@ -228,6 +228,7 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
                                 favorite = true,
                                 altTitles = listOf("Other", "Third"),
                                 score = 83,
+                                customScore = 90,
                                 votes = 12,
                                 contentRating = 2,
                                 externalLinks = listOf(BackupExternalLink("Site", "https://example.test", "en")),
@@ -252,11 +253,11 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
                     MangaMutation.UpdateMangaKomikkuDetailsInput(
                         id = mangaId,
                         customAltTitles = listOf(" Mine ", "Mine", ""),
-                        customScore = 95,
                     ),
                 )
             assertEquals(listOf("Mine"), edited.details.customAltTitles)
-            assertEquals(95, edited.details.customScore)
+            // the edit leaves the score Komikku sent as it is
+            assertEquals(90, edited.details.customScore)
             assertEquals(listOf("Other", "Third"), edited.details.altTitles)
             assertEquals(83, edited.details.score)
             assertEquals(12, edited.details.votes)
@@ -283,11 +284,11 @@ class KomikkuCompatRoundTripTest : ApplicationTest() {
                     }.backupManga
                     .single { it.url == "/shown" }
             assertEquals(listOf("Mine"), exported.customAltTitles)
-            assertEquals(95, exported.customScore)
+            assertEquals(90, exported.customScore)
 
             val cleared = mutation.updateMangaKomikkuDetails(1, MangaMutation.UpdateMangaKomikkuDetailsInput(id = mangaId))
             assertEquals(null, cleared.details.customAltTitles)
-            assertEquals(null, cleared.details.customScore)
+            assertEquals(90, cleared.details.customScore)
             assertEquals(listOf("Other", "Third"), cleared.details.altTitles)
         }
 

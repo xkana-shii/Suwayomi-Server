@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import graphql.schema.DataFetchingEnvironment
 import org.jetbrains.exposed.v1.core.ResultRow
 import suwayomi.tachidesk.graphql.dataLoaders.MangaChapterStats
+import suwayomi.tachidesk.graphql.server.getAttribute
 import suwayomi.tachidesk.graphql.server.primitives.Cursor
 import suwayomi.tachidesk.graphql.server.primitives.Edge
 import suwayomi.tachidesk.graphql.server.primitives.Node
@@ -24,10 +25,14 @@ import suwayomi.tachidesk.graphql.types.CategoryNodeList.Companion.toNodeList
 import suwayomi.tachidesk.graphql.types.ChapterNodeList.Companion.toNodeList
 import suwayomi.tachidesk.graphql.types.TrackRecordNodeList.Companion.toNodeList
 import suwayomi.tachidesk.manga.impl.MangaList
+import suwayomi.tachidesk.manga.impl.track.TrackerMetadata
 import suwayomi.tachidesk.manga.model.dataclass.toGenreList
 import suwayomi.tachidesk.manga.model.table.MangaStatus
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.MangaUserTable
+import suwayomi.tachidesk.server.JavalinSetup
+import suwayomi.tachidesk.server.JavalinSetup.future
+import suwayomi.tachidesk.server.user.requireUser
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 
@@ -134,6 +139,18 @@ class MangaType(
     @GraphQLDescription("fork (Komikku port): alternative titles, score, banner, links and more, kept from Komikku")
     fun komikkuDetails(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<MangaKomikkuDetailsType> =
         dataFetchingEnvironment.getValueFromDataLoader("KomikkuDetailsForMangaDataLoader", id)
+
+    @GraphQLDescription(
+        "fork (Komikku port): the titles, score and content rating the site the manga is tracked with gives, null without one. " +
+            "It asks the site, so only the manga screen should select it.",
+    )
+    fun trackerDetails(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<MangaTrackerDetailsType?> =
+        future {
+            val userId = dataFetchingEnvironment.graphQlContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
+            TrackerMetadata.getSiteDetails(userId, id)?.let {
+                MangaTrackerDetailsType(it.trackerId, it.altTitles, it.score, it.contentRating, it.originalLanguage)
+            }
+        }
 
     fun scanlatorSettings(dataFetchingEnvironment: DataFetchingEnvironment): CompletableFuture<MangaScanlatorSettingsType> =
         dataFetchingEnvironment.getValueFromDataLoader("ScanlatorSettingsForMangaDataLoader", id)

@@ -28,4 +28,11 @@ data class MetadataDetails(
     val genre: List<String>?,
     val status: Int?,
     val coverUrl: String?,
+    /** The series' other titles (English, original and romanized), null when the site has none */
+    val altTitles: List<String>? = null,
+    /** The site's average score from 0 to 100 */
+    val score: Int? = null,
+    /** 0 everyone, 1 teen, 2 mature, 3 adults */
+    val contentRating: Int? = null,
+    val originalLanguage: String? = null,
 )

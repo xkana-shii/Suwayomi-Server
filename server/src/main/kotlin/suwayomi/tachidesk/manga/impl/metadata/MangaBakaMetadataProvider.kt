@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
 import suwayomi.tachidesk.manga.impl.track.Track.htmlDecode
 import uy.kohesive.injekt.injectLazy
 import java.util.Locale
+import kotlin.math.roundToInt
 
 class MangaBakaMetadataProvider : MetadataProvider {
     private val networkHelper: NetworkHelper by injectLazy()
@@ -73,6 +74,28 @@ class MangaBakaMetadataProvider : MetadataProvider {
                     ?.takeIf { it.isNotEmpty() },
             status = mapStatus(item.status),
             coverUrl = item.cover.raw.url ?: item.cover.x350.x3,
+            // like Komikku: the English, the original and the romanized titles; MangaBaka also lists every translation
+            altTitles =
+                item.titles
+                    ?.filter { it.language == "en" || it.language.endsWith("-Latn") || "native" in it.traits }
+                    ?.map { it.title.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?.distinctBy { it.lowercase() }
+                    ?.takeIf { it.isNotEmpty() },
+            score =
+                item.rating
+                    ?.takeIf { it.isFinite() && it > 0 }
+                    ?.roundToInt()
+                    ?.coerceIn(0, 100),
+            contentRating =
+                when (item.contentRating?.lowercase()) {
+                    "safe" -> 0
+                    "suggestive" -> 1
+                    "erotica" -> 2
+                    "pornographic" -> 3
+                    else -> null
+                },
+            originalLanguage = item.originalLanguage?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -129,6 +152,18 @@ private data class MangaBakaMetadataSeries(
     val mergedWith: Long? = null,
     @SerialName("tags_v2")
     val tagsV2: List<MangaBakaMetadataTag>? = null,
+    val titles: List<MangaBakaMetadataTitle>? = null,
+    @SerialName("content_rating")
+    val contentRating: String? = null,
+    @SerialName("original_language")
+    val originalLanguage: String? = null,
+)
+
+@Serializable
+private data class MangaBakaMetadataTitle(
+    val language: String = "",
+    val traits: List<String> = emptyList(),
+    val title: String = "",
 )
 
 @Serializable
